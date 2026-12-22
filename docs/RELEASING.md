@@ -1,10 +1,11 @@
 # Releasing ctxbin
 
-The current feature release is `1.6.0`: Antigravity sync target (`--target antigravity`,
-with `--target all` expanded to Claude Code, Codex, and Antigravity). It retains
-selective installation, backup/restore (`1.5.0`), and the CLI launcher protections
-(`1.4.1`). The version is already set in the feature PR; do not run `npm version`
-again after merging. The private documentation app keeps its independent version.
+The current feature release is `1.7.0`: global bundled skill installer
+(`agents install`, with `--ext branch` opt-in) and optional `branch` namespace
+tracking (`branch set/done/load/list/delete`). It retains Antigravity sync
+(`1.6.0`), selective installation, backup/restore (`1.5.0`), and the CLI
+launcher protections (`1.4.1`). The private documentation app keeps its
+independent version.
 
 The npm package and GitHub Pages site are published separately. Merging into
 `main` does not publish npm: pushing a `ctxbin@<version>` tag that points at a
@@ -45,7 +46,7 @@ node dist/cli.js --version
 ```
 
 The working tree should be clean, tests should pass, and the CLI should print
-`1.6.0`. `pnpm test` builds the CLI and generated help before running tests.
+`1.7.0`. `pnpm test` builds the CLI and generated help before running tests.
 Root `tsc` checks types without emitting files. The CLI source contains its Node
 shebang, and `prepack` rebuilds the CLI/help before both `npm pack` and
 `npm publish`. `dist/` is ignored by Git.
@@ -76,7 +77,7 @@ The workflow checks that the commit is on `main`, installs frozen dependencies w
 pnpm 10.13.1, runs `pnpm test` and `tsc --noEmit`, packs the tarball, and runs it
 through `npx` to confirm that `--version` prints the package version and that `help`
 is byte-identical to `dist/skills/ctxbin/SKILL.md`. The dry-run log should identify
-`ctxbin@1.6.0` and list `dist/cli.js`, `dist/index.js`, `dist/skills/ctxbin/SKILL.md`,
+`ctxbin@1.7.0` and list `dist/cli.js`, `dist/index.js`, `dist/skills/ctxbin/SKILL.md`,
 `dist/agent-addon.md`, the source skill/add-on, README, LICENSE, and package.json.
 Do not use `--ignore-scripts` with pack/publish: it skips the required rebuild.
 
@@ -85,8 +86,8 @@ Do not use `--ignore-scripts` with pack/publish: it skips the required rebuild.
 Tag the validated `main` commit with the package version and push the tag:
 
 ```sh
-git tag -a 'ctxbin@1.6.0' -m "Release ctxbin v1.6.0"
-git push origin 'ctxbin@1.6.0'
+git tag -a 'ctxbin@1.7.0' -m "Release ctxbin v1.7.0"
+git push origin 'ctxbin@1.7.0'
 gh run list --workflow publish.yml --limit 5
 gh run watch <RUN_ID> --exit-status
 ```
@@ -96,13 +97,13 @@ The workflow fails without publishing if the tag is not on `main` or does not ma
 fixed on `main`, and pushed again. After the run succeeds:
 
 ```sh
-npm view ctxbin@1.6.0 version --registry=https://registry.npmjs.org/
+npm view ctxbin@1.7.0 version --registry=https://registry.npmjs.org/
 npm view ctxbin dist-tags --json --registry=https://registry.npmjs.org/
-npx --yes --registry=https://registry.npmjs.org/ ctxbin@1.6.0 --version
-npx --yes --registry=https://registry.npmjs.org/ ctxbin@1.6.0 help
+npx --yes --registry=https://registry.npmjs.org/ ctxbin@1.7.0 --version
+npx --yes --registry=https://registry.npmjs.org/ ctxbin@1.7.0 help
 ```
 
-Both version checks should report `1.6.0`, and `latest` should point to `1.6.0`.
+Both version checks should report `1.7.0`, and `latest` should point to `1.7.0`.
 A published name/version cannot be reused; if a problem is found after publishing,
 fix it in a new patch release.
 
@@ -115,7 +116,7 @@ configured), publish manually from the tagged commit after `npm whoami` succeeds
 After npm publication succeeds, create the GitHub release from the pushed tag:
 
 ```sh
-gh release create 'ctxbin@1.6.0' --verify-tag --title 'ctxbin@1.6.0' --generate-notes
+gh release create 'ctxbin@1.7.0' --verify-tag --title 'ctxbin@1.7.0' --generate-notes
 ```
 
 This records the release; creating a GitHub release does not publish to npm.
