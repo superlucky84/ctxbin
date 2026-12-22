@@ -60,12 +60,12 @@ ctxbin branch flush
 - **`set`**:
   - Requires non-empty `--desc <text>` (trimmed, newlines normalized).
   - Default `--status` is existing record's status if present, otherwise `"active"`.
-  - Preserves `createdAt`; removes any stale pending outbox file for that key once written remotely.
+  - Preserves `createdAt` from existing remote or local pending record; removes any stale pending outbox file for that key once written remotely.
   - Emits `CTXBIN_OK: branch saved (<key>)` to stderr (unless `CTXBIN_QUIET=1`).
 - **`done`**:
   - Never deletes git branches, `branch` keys, or `ctx` keys.
   - If record exists remotely (or in local pending): transitions `status` to `"done"`, sets `doneAt` (preserving existing `doneAt` if already `"done"`), updates `desc`/`descSource` if `--desc` is supplied.
-  - If record has `descSource === "auto"` and `--desc` is omitted: still marks `done` (so completion isn't blocked) AND emits `CTXBIN_WARN: branch "<key>" still has an auto-generated draft description; refine it with \`ctxbin branch done --desc "<summary>"\`` to stderr so agents immediately upgrade it.
+  - If record has `descSource === "auto"` and `--desc` is omitted: still marks `done` (so completion isn't blocked) AND emits `CTXBIN_WARN: branch "<key>" still has an auto-generated draft description; refine it with \`ctxbin branch done <key> --desc "<summary>"\`` to stderr so agents immediately upgrade the exact target key.
   - If record does not exist yet: requires `--desc` to create directly as `"done"`; without `--desc`, fails with `NOT_FOUND` advising `--desc`.
 - **`load`**:
   - Fetches remote `branch` record (falls back to local pending entry if present and remote missing).
@@ -73,7 +73,7 @@ ctxbin branch flush
 - **`list`**:
   - Rejects positional `[key]`, empty `--project ""`, and `--all` combined with `--project`.
   - Inside a git repo without `--all` or `--project`, filters to `<current-project>/*`. With `--all` (or outside git when `--project` is omitted), shows all projects.
-  - Before reading, attempts best-effort flush of `.git/ctxbin-pending/` unless `--no-flush` is passed.
+  - Before reading, attempts best-effort flush of `.git/ctxbin-pending/` unless `--no-flush` is passed (flush errors emit `CTXBIN_WARN` and never block `branch list`, so read-only tokens continue working).
   - Reads `branch` hash once (`HGETALL branch`) and best-effort reads `ctx` field names via `HKEYS ctx` (without downloading `ctx` bodies) to attach `hasCtx: boolean` (`[ctx]` badge).
   - Merges any remaining local pending entries (marked `[pending]`) that do not exist remotely.
   - Default human-readable output groups by status (`[active]`, `[done]`), showing the full `<project>/<branch>` key for unambiguous copy-paste, `[auto]` tag when `descSource === "auto"`, `[pending]` when local-only, `[ctx]` when `ctx` exists, `desc`, date, and `by`.
@@ -131,15 +131,18 @@ ctxbin hook run post-commit
 ctxbin hook run pre-push
 ```
 
-- **Hook path resolution**:
-  - Uses `git rev-parse --git-path hooks` (respects worktrees AND custom `core.hooksPath` such as `.husky`!).
+- **Hook path resolution & repository boundary**:
+  - Uses `git rev-parse --git-path hooks` (respects worktrees AND custom `core.hooksPath`).
+  - Husky v9 compatibility: when `core.hooksPath` resolves to `.husky/_`, writes user hooks in `.husky/` (parent directory) instead of the auto-generated `.husky/_/` shims.
+  - Safety guard: refuses (`INVALID_PATH`) when `core.hooksPath` points outside the repository (neither inside repo root nor git dir/common dir), preventing accidental edits to global/shared hooks.
   - Validates that we are inside a git repo (`NOT_IN_GIT` otherwise).
-- **Safe chaining & two-phase preflight**:
+- **Safe chaining, shebang validation & two-phase preflight**:
   - Validates all target hook paths (`post-commit`, `pre-push`) before writing or deleting any file.
-  - Manages a delimited block inside `<hooksDir>/post-commit` and `<hooksDir>/pre-push`:
-    - Checks `[ -x '<nodePath>' ] && [ -f '<cliPath>' ]`, falling back to `node '<cliPath>'` (if Node moved/upgraded) and `command -v ctxbin` (preferring `command -v ctxbin` first for ephemeral `_npx` / `dlx` paths), with `>/dev/null 2>&1 || true` so hook failures never block commits or pushes.
+  - Refuses (`INVALID_INPUT`) existing non-shell hooks (e.g. `#!/usr/bin/env python3`, `#!/usr/bin/env node`), allowing only POSIX-compatible shell shebangs (`sh`, `bash`, `dash`, `zsh`, `ash`, `ksh`) or shebang-less shell hooks (e.g. Husky v9).
+  - Manages a delimited block inserted **immediately after the shebang** (or at the top for shebang-less hooks) with `</dev/null >/dev/null 2>&1 || true`:
+    - Preserves the exit code of the user's hook commands (e.g. failing `pre-push` checks still block pushes), runs even if user hooks end with `exit 0`, and never consumes `pre-push` stdin.
+    - Checks `[ -x '<nodePath>' ] && [ -f '<cliPath>' ]`, falling back to `node '<cliPath>'` (if Node moved/upgraded) and `command -v ctxbin` (preferring `command -v ctxbin` first for ephemeral `_npx` / `dlx` paths).
   - If the hook file does not exist or is empty: creates `#!/bin/sh\n` + managed block with mode `0o755`.
-  - If the hook file already exists without a managed block: appends the managed block while preserving existing script contents, line endings (LF/CRLF), and executable permissions.
   - If the managed block already exists: updates it in place (idempotent, using callback replacer so `$` in paths is literal).
   - `hook uninstall` removes only the managed block; deletes the file only if nothing besides the shebang/whitespace remains.
 - **`hook run post-commit` logic**:
@@ -149,18 +152,19 @@ ctxbin hook run pre-push
      - Detached `HEAD` or empty branch
      - Protected branch (`main`, `master`, `develop` — configurable via `CTXBIN_PROTECTED_BRANCHES` comma-separated override)
      - Merge/rebase/cherry-pick/revert in progress (`MERGE_HEAD`, `rebase-merge`, `rebase-apply`, `CHERRY_PICK_HEAD`, `REVERT_HEAD` exists in git dir)
-     - Local config `branch.<name>.ctxbin-init` is already set (`synced` or `pending`)
+     - Merge commit (`HEAD` has more than one parent via `git rev-list --parents -n 1 HEAD`, catching conflict-resolved merges after Git removes `MERGE_HEAD`)
+     - Local config `branch.<name>.ctxbin-init` already matches `synced:<key>` or `pending:<key>` (key-qualified so `git branch -m` automatically re-tracks renamed branches under their new key)
   4. Computes draft description:
      - If `git config --get branch.<name>.description` is non-empty: first line, `descSource: "manual"`.
      - Otherwise: `git log -1 --pretty=%s`, `descSource: "auto"`.
      - If `descSource === "auto"` and subject is short (`< 10` chars), starts with `wip`, or is a bare generic label (`fix`, `test`, `update`, `temp`, `tmp`, `init`, `chore`, `save`, `draft`, `misc`, `debug`), inspect `git -c core.quotePath=false diff-tree --no-commit-id --name-only -r --root HEAD` and append ` (<firstFile>)` or ` (<firstFile> +N file/files)`.
   5. Writes pending JSON atomically to `<git-common-dir>/ctxbin-pending/<sha256(key).slice(0,16)>.json`.
-  6. Marks `git config --local branch.<name>.ctxbin-init pending`.
+  6. Marks `git config --local branch.<name>.ctxbin-init pending:<key>`.
   7. Attempts a fast remote flush (2000ms timeout) using atomic **create-if-absent** (`HSETNX`):
-     - If config exists and flush succeeds: removes pending file and sets `branch.<name>.ctxbin-init synced`.
+     - If config exists and flush succeeds: removes pending file and sets `branch.<name>.ctxbin-init synced:<key>`.
      - If config missing or network blocked (Codex sandbox / offline): leaves pending file intact and exits 0.
 - **`hook run pre-push` logic**:
-  - Attempts fast remote flush (3000ms timeout) of `<git-common-dir>/ctxbin-pending/*.json` with create-if-absent, updating `branch.<name>.ctxbin-init` to `synced` for each flushed branch; always exits 0 on network/config errors so pushes are never blocked.
+  - Attempts fast remote flush (3000ms timeout) of `<git-common-dir>/ctxbin-pending/*.json` with create-if-absent, updating `branch.<name>.ctxbin-init` to `synced:<key>` for each flushed branch; always exits 0 on network/config errors so pushes are never blocked.
 
 ---
 

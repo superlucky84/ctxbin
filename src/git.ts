@@ -103,8 +103,61 @@ export async function inferBranchKey(cwd?: string): Promise<string> {
   return `${ctx.project}/${ctx.branch}`;
 }
 
+async function canonicalExistingOrParent(targetPath: string): Promise<string> {
+  const { realpath, lstat } = await import("node:fs/promises");
+  const resolved = path.resolve(targetPath);
+  let cursor = resolved;
+  const tail: string[] = [];
+  while (true) {
+    try {
+      await lstat(cursor);
+      return path.join(await realpath(cursor), ...tail);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        return resolved;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return resolved;
+      tail.unshift(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+function isWithinDir(target: string, base: string): boolean {
+  const rel = path.relative(base, target);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
 export async function getGitHooksDir(cwd?: string): Promise<string> {
   const effectiveCwd = cwd ?? process.cwd();
+  const ctx = await getGitContext(effectiveCwd, { quiet: true });
   const raw = await git(["rev-parse", "--git-path", "hooks"], effectiveCwd);
-  return path.resolve(effectiveCwd, raw);
+  let hooksDir = path.resolve(effectiveCwd, raw);
+
+  // Husky v9 sets core.hooksPath to ".husky/_", where files are auto-generated shims that
+  // source "h" and exit before any appended code. User hooks belong in the parent ".husky/".
+  if (path.basename(hooksDir) === "_" && path.basename(path.dirname(hooksDir)) === ".husky") {
+    hooksDir = path.dirname(hooksDir);
+  }
+
+  const [canonHooks, canonRoot, canonGitDir, canonCommonDir] = await Promise.all([
+    canonicalExistingOrParent(hooksDir),
+    canonicalExistingOrParent(ctx.root),
+    canonicalExistingOrParent(ctx.gitDir),
+    canonicalExistingOrParent(ctx.gitCommonDir),
+  ]);
+
+  if (
+    !isWithinDir(canonHooks, canonRoot) &&
+    !isWithinDir(canonHooks, canonGitDir) &&
+    !isWithinDir(canonHooks, canonCommonDir)
+  ) {
+    return fail(
+      "INVALID_PATH",
+      `core.hooksPath (${hooksDir}) points outside this repository; refusing to modify external or global hooks`
+    );
+  }
+
+  return hooksDir;
 }

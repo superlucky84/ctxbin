@@ -151,21 +151,44 @@ Files:
 - `docs/branch-tracking/IMPLEMENT.md` (modified)
 - `docs/branch-tracking/MANUAL_TEST_CHECKLIST.md` (modified)
 
+## Phase 9 — PR #9 Review Fixes: done
+
+Refs: RQ-3, RQ-4, RQ-5, RQ-7, RQ-8, DC-3, DC-4, DC-5, DC-9, M-3, M-7, M-8
+
+- Entry: PR #9 review comment on `75d55e4` reported 3 must-fix hook bugs and 6 should-fix issues.
+- [x] Insert managed hook block right after the shebang (or at top for shebang-less Husky v9 hooks) with `</dev/null`, preserving failing `pre-push` exit codes, `pre-push` stdin, and early `exit 0` hooks.
+- [x] Refuse existing non-shell hooks (e.g. Python/Node) in `installHooks` preflight with `INVALID_INPUT`.
+- [x] Support Husky v9 (`.husky/_` -> `.husky/`) and refuse `core.hooksPath` pointing outside the repository (`INVALID_PATH`).
+- [x] Skip merge commits (2+ parents via `git rev-list --parents -n 1 HEAD`) and qualify `branch.<name>.ctxbin-init` with `<key>` so `git branch -m` re-tracks renamed branches.
+- [x] Include `<key>` in `branch done` `[auto]` warning, wrap `listBranches` pending flush as best-effort (tolerating read-only tokens), and preserve pending `createdAt` in `setBranch`.
+- [x] Add real-git regression tests covering `git push` failure/stdin, Python hook refusal, Husky v9, conflict-resolved merge commit, `git branch -m`, external `core.hooksPath`, read-only flush, and `done` warning key.
+- Baseline: `pnpm exec tsc --noEmit` and `pnpm test` pass (123 passed, 0 failed, 2 existing skips).
+- Exit: All PR #9 review items resolved and pushed to PR #9.
+
+Files:
+- `src/git.ts` (modified)
+- `src/hook.ts` (modified)
+- `src/branch.ts` (modified)
+- `src/index.ts` (modified)
+- `tests/branch.test.js` (modified)
+- `tests/hook.test.js` (modified)
+- `docs/branch-tracking/DESIGN.md` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
 ## Handoff
 
-- Done: Phases 1–8 complete on `feat/branch-tracking-and-agents-install` (including all `doc-driven-reviewer-v1` High/Medium/Low fixes and regression tests).
-- Next: Open/merge PR into `main`, and verify live Upstash/client manual checks in `MANUAL_TEST_CHECKLIST.md` (`M-1`..`M-10`) before cutting a release.
+- Done: Phases 1–9 complete on `feat/branch-tracking-and-agents-install` (PR #9), including all PR #9 review fixes and real-git regression tests.
+- Next: Re-review and merge PR #9 into `main`, then verify live Upstash/client manual checks in `MANUAL_TEST_CHECKLIST.md` (`M-1`..`M-10`) before cutting a release.
 - Blockers: none.
-- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`), initial implementation commit `af25f68`.
+- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`); prior feature commits `af25f68`, `75d55e4`.
 
 ## Validation record — 2026-12-22
 
 Environment: Linux (Ubuntu 24.04), Node `v22`, pnpm.
 
 - `pnpm exec tsc --noEmit`: passed (0 errors).
-- `pnpm test`: 122 cases, 120 passed, 0 failed, 2 existing environment skips.
-  - `tests/branch.test.js`: 8 cases (CRUD, separate `branch` hash, no auto-delete on `done`, `[auto]` warning & refinement, project scoping including `@scope/pkg`, `HKEYS`/`HSETNX` verification, best-effort `ctx` degradation, `doneAt` preservation & `--by` sanitization, `--project ""` rejection, stalled-server `timeoutMs`, corrupt remote/pending resilience, detached HEAD guard, CLI mock Upstash E2E).
+- `pnpm test`: 125 cases, 123 passed, 0 failed, 2 existing environment skips.
+  - `tests/branch.test.js`: 9 cases (CRUD, separate `branch` hash, no auto-delete on `done`, `[auto]` warning with key & refinement, project scoping including `@scope/pkg`, `HKEYS`/`HSETNX` verification, best-effort `ctx` & read-only flush degradation, pending `createdAt` preservation in `setBranch`, `doneAt` preservation & `--by` sanitization, `--project ""` rejection, stalled-server `timeoutMs`, corrupt remote/pending resilience, detached HEAD guard, CLI mock Upstash E2E).
   - `tests/agents-install.test.js`: 4 cases (home auto-detection, `--dry-run`, upgrade vs user-edit/sync-managed collision guard, `--force` ownership transfer cleaning `.ctxbin-sync.json` & surviving `sync --prune`, `--local` shared `.agents/skills` deduplication, symlink refusal, offline CLI execution).
-  - `tests/hook.test.js`: 6 cases (install/uninstall idempotency, existing hook + custom `core.hooksPath` preservation, two-phase preflight atomicity, `[ -x node ]` & `dlx` detection, `$`-path callback update, CRLF/0-byte hooks, non-ASCII filenames via `core.quotePath=false`, protected/rebase/second-commit skips, `wip` file-hint enrichment, `branch.<name>.description` priority, real `git commit` offline hook trigger, full CLI E2E flow).
-- `npm pack --dry-run`: passed with the expected 11 package files (`ctxbin-1.6.0.tgz`).
+  - `tests/hook.test.js`: 8 cases (install/uninstall idempotency, existing hook + custom `core.hooksPath` preservation, two-phase preflight atomicity, `[ -x node ]` & `dlx` detection, `$`-path callback update, CRLF/0-byte hooks, non-ASCII filenames via `core.quotePath=false`, real `git push` failure & stdin preservation, `exit 0` post-commit, non-shell hook refusal, external `core.hooksPath` refusal, Husky v9 `.husky/_` -> `.husky/` layout, conflict-resolved merge commit skip, `git branch -m` re-tracking, full CLI E2E flow).
 - No real Upstash data, real user `~/.claude`/`~/.codex`/`~/.gemini` folders, npm release, or `main` branch was modified.

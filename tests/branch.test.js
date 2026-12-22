@@ -563,3 +563,76 @@ test("review follow-up (M-6): createStore honors custom timeoutMs against stalle
     await new Promise((resolve) => stalled.close(resolve));
   }
 });
+
+test("PR #9 review (#5, #6, #7): done warning includes key, listBranches tolerates read-only flush error, and setBranch preserves pending createdAt", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-pr9-branch-"));
+  try {
+    const store = createMemoryStore();
+    const t0 = "2026-12-20T09:00:00.000Z";
+    const t1 = new Date("2026-12-22T12:00:00.000Z");
+
+    // #7: setBranch preserves pending draft's createdAt
+    await writePendingBranch(tmp, "proj/feat/from-pending", {
+      version: 1,
+      status: "active",
+      desc: "wip (src/a.ts)",
+      descSource: "auto",
+      createdAt: t0,
+      updatedAt: t0,
+      by: "git-hook",
+    });
+    const updated = await setBranch(store, "proj/feat/from-pending", {
+      desc: "Proper summary after offline commit",
+      by: "claude",
+      gitCommonDir: tmp,
+      now: t1,
+    });
+    assert.equal(updated.createdAt, t0);
+    assert.equal(updated.updatedAt, t1.toISOString());
+
+    // #5: branch done warning includes the exact branch key
+    await setBranch(store, "proj/feat/auto-key", {
+      desc: "wip (src/b.ts)",
+      by: "git-hook",
+      descSource: "auto",
+    });
+    const doneWarnings = [];
+    await markBranchDone(store, "proj/feat/auto-key", {
+      onWarning: (m) => doneWarnings.push(m),
+    });
+    assert.equal(doneWarnings.length, 1);
+    assert.match(doneWarnings[0], /ctxbin branch done proj\/feat\/auto-key --desc/);
+
+    // #6: branch list succeeds even when store rejects writes (read-only token) during best-effort flush
+    await writePendingBranch(tmp, "proj/feat/ro-pending", {
+      version: 1,
+      status: "active",
+      desc: "wip (src/ro.ts)",
+      descSource: "auto",
+      createdAt: t0,
+      updatedAt: t0,
+      by: "git-hook",
+    });
+    const readOnlyStore = {
+      ...store,
+      async set() {
+        throw new Error("NOPERM read-only token");
+      },
+      async setIfAbsent() {
+        throw new Error("NOPERM read-only token");
+      },
+    };
+    const listWarnings = [];
+    const listed = await listBranches(readOnlyStore, {
+      project: "proj",
+      gitCommonDir: tmp,
+      onWarning: (m) => listWarnings.push(m),
+    });
+    assert.ok(listWarnings.some((w) => w.includes("unable to flush pending branches")));
+    const roItem = listed.find((i) => i.key === "proj/feat/ro-pending");
+    assert.ok(roItem);
+    assert.equal(roItem.pending, true);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

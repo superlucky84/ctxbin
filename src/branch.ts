@@ -319,7 +319,10 @@ export async function flushPendingBranches(
 
     const branchName = entry.branch ?? splitBranchKey(entry.key).branch;
     if (options?.cwd && branchName) {
-      await runGitOptional(["config", "--local", `branch.${branchName}.ctxbin-init`, "synced"], options.cwd);
+      await runGitOptional(
+        ["config", "--local", `branch.${branchName}.ctxbin-init`, `synced:${entry.key}`],
+        options.cwd
+      );
     }
 
     results.push({ action, key: entry.key, branch: entry.branch });
@@ -362,6 +365,11 @@ export async function setBranch(
       existing = parseBranchRecord(rawExisting, validKey);
     } catch {
       existing = null;
+    }
+  } else if (opts.gitCommonDir) {
+    const pending = await readPendingBranch(opts.gitCommonDir, validKey);
+    if (pending) {
+      existing = pending.record;
     }
   }
 
@@ -442,7 +450,7 @@ export async function markBranchDone(
     if (descSource === "auto") {
       warnedAutoDesc = true;
       opts.onWarning?.(
-        `branch "${validKey}" still has an auto-generated draft description; refine it with \`ctxbin branch done --desc "<summary>"\``
+        `branch "${validKey}" still has an auto-generated draft description; refine it with \`ctxbin branch done ${validKey} --desc "<summary>"\``
       );
     }
   }
@@ -525,10 +533,15 @@ export async function listBranches(
   }
 
   if (opts.gitCommonDir && !opts.noFlush) {
-    await flushPendingBranches(store, opts.gitCommonDir, {
-      cwd: opts.cwd,
-      onWarning: opts.onWarning,
-    });
+    try {
+      await flushPendingBranches(store, opts.gitCommonDir, {
+        cwd: opts.cwd,
+        onWarning: opts.onWarning,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      opts.onWarning?.(`unable to flush pending branches before list: ${msg}`);
+    }
   }
 
   const [branchEntries, ctxKeys] = await Promise.all([

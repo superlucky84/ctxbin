@@ -63,6 +63,7 @@ export {
   HOOK_BLOCK_END,
   DEFAULT_PROTECTED_BRANCHES,
   isEphemeralLauncherPath,
+  isSupportedShellShebang,
   buildHookBlock,
   installHooks,
   uninstallHooks,

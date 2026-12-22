@@ -437,3 +437,184 @@ test("review follow-up (H-3, H-4, M-4, L-3): node -x check, dlx detection, $-pat
     await fs.rm(repo, { recursive: true, force: true });
   }
 });
+
+test("PR #9 review (#1, #2, #9): failing pre-push still blocks push and keeps stdin, exit-0 hook still tracks, non-shell hooks and external hooksPath are refused", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-pr9-hooks-"));
+  try {
+    const bareRemote = path.join(tmp, "remote.git");
+    const repo = path.join(tmp, "repo");
+    const externalHooks = path.join(tmp, "global-hooks");
+    await fs.mkdir(bareRemote);
+    await fs.mkdir(repo);
+    await fs.mkdir(externalHooks);
+
+    execFileSync("git", ["init", "--bare"], { cwd: bareRemote, stdio: "ignore" });
+    await fs.writeFile(path.join(repo, "package.json"), JSON.stringify({ name: "push-guard-app" }));
+    initRepo(repo);
+    execFileSync("git", ["remote", "add", "origin", bareRemote], { cwd: repo, stdio: "ignore" });
+
+    const envOffline = { ...process.env, HOME: tmp, USERPROFILE: tmp, CTXBIN_STORE_URL: "", CTXBIN_STORE_TOKEN: "" };
+    const hooksDir = path.join(repo, ".git", "hooks");
+
+    // #2: Refuse non-shell Python hook without mutating either hook file
+    const pythonHook = "#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n";
+    await fs.writeFile(path.join(hooksDir, "pre-push"), pythonHook, { mode: 0o755 });
+    await assert.rejects(
+      () => installHooks({ cwd: repo, cliPath: CLI_PATH }),
+      (err) => err instanceof CtxbinError && err.code === "INVALID_INPUT" && /non-shell hook/.test(err.message)
+    );
+    assert.equal(await fs.readFile(path.join(hooksDir, "pre-push"), "utf8"), pythonHook);
+    await assert.rejects(() => fs.stat(path.join(hooksDir, "post-commit")));
+    await fs.unlink(path.join(hooksDir, "pre-push"));
+
+    // #1: Failing pre-push check MUST still reject real `git push`, AND receive stdin refs intact
+    const stdinCapture = path.join(tmp, "stdin.txt");
+    await fs.writeFile(
+      path.join(hooksDir, "pre-push"),
+      `#!/bin/sh\ncat > '${stdinCapture}'\nfalse\n`,
+      { mode: 0o755 }
+    );
+    // Also a post-commit hook ending with explicit `exit 0` MUST still run ctxbin block
+    await fs.writeFile(path.join(hooksDir, "post-commit"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+
+    await installHooks({ cwd: repo, cliPath: CLI_PATH });
+
+    execFileSync("git", ["checkout", "-b", "feat/pre-push-guard"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    await fs.writeFile(path.join(repo, "file.ts"), "export const v = 1;\n");
+    execFileSync("git", ["add", "."], { cwd: repo, env: envOffline, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "feat: verify exit-0 post-commit still records"], {
+      cwd: repo,
+      env: envOffline,
+      stdio: "ignore",
+    });
+
+    // post-commit block ran BEFORE `exit 0` and recorded pending entry
+    const pending = await readPendingBranches(path.join(repo, ".git"));
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].entry.key, "push-guard-app/feat/pre-push-guard");
+
+    // Real `git push` MUST FAIL because user's `false` runs last
+    let pushFailed = false;
+    try {
+      execFileSync("git", ["push", "-u", "origin", "feat/pre-push-guard"], {
+        cwd: repo,
+        env: envOffline,
+        stdio: "ignore",
+      });
+    } catch {
+      pushFailed = true;
+    }
+    assert.equal(pushFailed, true, "expected failing pre-push check to block git push");
+    // User's pre-push hook still received ref info on stdin (not consumed by ctxbin thanks to </dev/null)
+    const capturedStdin = await fs.readFile(stdinCapture, "utf8");
+    assert.match(capturedStdin, /refs\/heads\/feat\/pre-push-guard/);
+
+    // #9: External/global core.hooksPath outside the repository is refused
+    execFileSync("git", ["config", "core.hooksPath", externalHooks], { cwd: repo, stdio: "ignore" });
+    await assert.rejects(
+      () => installHooks({ cwd: repo, cliPath: CLI_PATH }),
+      (err) => err instanceof CtxbinError && err.code === "INVALID_PATH" && /outside this repository/.test(err.message)
+    );
+    assert.deepEqual(await fs.readdir(externalHooks), []);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("PR #9 review (#3, #4, #8): Husky v9 .husky/_ layout, conflict-resolved merge commits, and renamed branches (git branch -m)", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-pr9-husky-"));
+  try {
+    const repo = path.join(tmp, "repo");
+    await fs.mkdir(repo);
+    await fs.writeFile(path.join(repo, "package.json"), JSON.stringify({ name: "husky-app" }));
+    await fs.writeFile(path.join(repo, "shared.txt"), "base\n");
+    initRepo(repo);
+
+    // #3: Simulate Husky v9 (.husky/_/h shim sources parent .husky/<hook> and exits)
+    const huskyDir = path.join(repo, ".husky");
+    const huskyInternal = path.join(huskyDir, "_");
+    await fs.mkdir(huskyInternal, { recursive: true });
+    await fs.writeFile(
+      path.join(huskyInternal, "h"),
+      '#!/usr/bin/env sh\nhook_name="$(basename "$0")"\nif [ -f "$(dirname "$0")/../$hook_name" ]; then\n  sh "$(dirname "$0")/../$hook_name"\n  exit $?\nfi\nexit 0\n',
+      { mode: 0o755 }
+    );
+    for (const hookName of ["post-commit", "pre-push"]) {
+      await fs.writeFile(
+        path.join(huskyInternal, hookName),
+        '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n',
+        { mode: 0o755 }
+      );
+    }
+    // User already has a shebang-less Husky v9 post-commit hook
+    await fs.writeFile(path.join(huskyDir, "post-commit"), "echo user-husky-ran\n", { mode: 0o755 });
+    execFileSync("git", ["config", "core.hooksPath", ".husky/_"], { cwd: repo, stdio: "ignore" });
+
+    const envOffline = { ...process.env, HOME: tmp, USERPROFILE: tmp, CTXBIN_STORE_URL: "", CTXBIN_STORE_TOKEN: "" };
+
+    // #4: Create a branch with a pre-existing commit before hook install, then do a conflict-resolved merge
+    execFileSync("git", ["checkout", "-b", "feat/merge-case"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    execFileSync("git", ["checkout", "main"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    await fs.writeFile(path.join(repo, "shared.txt"), "main-change\n");
+    execFileSync("git", ["add", "shared.txt"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "main change"], { cwd: repo, env: envOffline, stdio: "ignore" });
+
+    execFileSync("git", ["checkout", "feat/merge-case"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    await fs.writeFile(path.join(repo, "shared.txt"), "feature-change\n");
+    execFileSync("git", ["add", "shared.txt"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "pre-existing commit"], {
+      cwd: repo,
+      env: envOffline,
+      stdio: "ignore",
+    });
+
+    const installed = await installHooks({ cwd: repo, cliPath: CLI_PATH });
+    // Installs into .husky/<hook>, NOT .husky/_/<hook>
+    assert.equal(installed[0].path, path.join(huskyDir, "post-commit"));
+    assert.equal(installed[1].path, path.join(huskyDir, "pre-push"));
+    assert.equal((await fs.readFile(path.join(huskyInternal, "post-commit"), "utf8")).includes(HOOK_BLOCK_START), false);
+
+    let mergeConflicted = false;
+    try {
+      execFileSync("git", ["merge", "main"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    } catch {
+      mergeConflicted = true;
+    }
+    assert.equal(mergeConflicted, true);
+    await fs.writeFile(path.join(repo, "shared.txt"), "resolved\n");
+    execFileSync("git", ["add", "shared.txt"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "Merge branch 'main' into feat/merge-case"], {
+      cwd: repo,
+      env: envOffline,
+      stdio: "ignore",
+    });
+    assert.equal((await readPendingBranches(path.join(repo, ".git"))).length, 0);
+
+    // Next real commit through Husky v9 shim IS recorded
+    await fs.writeFile(path.join(repo, "real-work.ts"), "export const ok = 1;\n");
+    execFileSync("git", ["add", "real-work.ts"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "feat: implement real feature after merge"], {
+      cwd: repo,
+      env: envOffline,
+      stdio: "ignore",
+    });
+    let pending = await readPendingBranches(path.join(repo, ".git"));
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].entry.key, "husky-app/feat/merge-case");
+    assert.equal(pending[0].entry.record.desc, "feat: implement real feature after merge");
+
+    // #8: Rename branch (`git branch -m`) -> next commit tracks under the new branch key!
+    execFileSync("git", ["branch", "-m", "feat/renamed-case"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    await fs.writeFile(path.join(repo, "renamed.ts"), "export const r = 2;\n");
+    execFileSync("git", ["add", "renamed.ts"], { cwd: repo, env: envOffline, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "feat: continue work on renamed branch"], {
+      cwd: repo,
+      env: envOffline,
+      stdio: "ignore",
+    });
+    pending = await readPendingBranches(path.join(repo, ".git"));
+    assert.ok(pending.some((p) => p.entry.key === "husky-app/feat/renamed-case"));
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});

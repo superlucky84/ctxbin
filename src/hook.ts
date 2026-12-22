@@ -47,6 +47,7 @@ export interface PostCommitHookResult {
 }
 
 const HOOK_NAMES: HookName[] = ["post-commit", "pre-push"];
+const SUPPORTED_SHELLS = new Set(["sh", "bash", "dash", "zsh", "ash", "ksh"]);
 
 function posixSingleQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
@@ -56,32 +57,53 @@ export function isEphemeralLauncherPath(filePath: string): boolean {
   return /(?:^|[\\/])(?:_npx|dlx(?:-[^\\/]+)?|pnpm[\\/]dlx|yarn[\\/]dlx)(?:[\\/]|$)/i.test(filePath);
 }
 
+export function isSupportedShellShebang(firstLine: string): boolean {
+  const trimmed = firstLine.trim();
+  if (!trimmed.startsWith("#!")) return true;
+  const body = trimmed.slice(2).trim();
+  if (!body) return false;
+  const tokens = body.split(/\s+/);
+  const interpreter = path.basename(tokens[0]);
+  if (interpreter === "env") {
+    // Skip env flags (e.g. -S) and variable assignments (FOO=bar)
+    for (let i = 1; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.startsWith("-") || tok.includes("=")) continue;
+      return SUPPORTED_SHELLS.has(path.basename(tok));
+    }
+    return false;
+  }
+  return SUPPORTED_SHELLS.has(interpreter);
+}
+
 export function buildHookBlock(hook: HookName, cliPath?: string, nodePath?: string): string {
   const effectiveNode = nodePath ?? process.execPath;
   const resolvedCli = cliPath ? path.resolve(cliPath) : undefined;
   const ephemeral = resolvedCli ? isEphemeralLauncherPath(resolvedCli) : false;
+  // Redirect stdin from /dev/null so pre-push hooks do not consume refs piped by Git.
+  const redir = "</dev/null >/dev/null 2>&1 || true";
 
   const lines = [HOOK_BLOCK_START];
   if (resolvedCli && !ephemeral) {
     lines.push(`if [ -x ${posixSingleQuote(effectiveNode)} ] && [ -f ${posixSingleQuote(resolvedCli)} ]; then`);
     lines.push(
-      `  ${posixSingleQuote(effectiveNode)} ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`
+      `  ${posixSingleQuote(effectiveNode)} ${posixSingleQuote(resolvedCli)} hook run ${hook} ${redir}`
     );
     lines.push(`elif [ -f ${posixSingleQuote(resolvedCli)} ] && command -v node >/dev/null 2>&1; then`);
-    lines.push(`  node ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`);
+    lines.push(`  node ${posixSingleQuote(resolvedCli)} hook run ${hook} ${redir}`);
     lines.push(`elif command -v ctxbin >/dev/null 2>&1; then`);
-    lines.push(`  ctxbin hook run ${hook} >/dev/null 2>&1 || true`);
+    lines.push(`  ctxbin hook run ${hook} ${redir}`);
     lines.push(`fi`);
   } else {
     lines.push(`if command -v ctxbin >/dev/null 2>&1; then`);
-    lines.push(`  ctxbin hook run ${hook} >/dev/null 2>&1 || true`);
+    lines.push(`  ctxbin hook run ${hook} ${redir}`);
     if (resolvedCli) {
       lines.push(`elif [ -x ${posixSingleQuote(effectiveNode)} ] && [ -f ${posixSingleQuote(resolvedCli)} ]; then`);
       lines.push(
-        `  ${posixSingleQuote(effectiveNode)} ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`
+        `  ${posixSingleQuote(effectiveNode)} ${posixSingleQuote(resolvedCli)} hook run ${hook} ${redir}`
       );
       lines.push(`elif [ -f ${posixSingleQuote(resolvedCli)} ] && command -v node >/dev/null 2>&1; then`);
-      lines.push(`  node ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`);
+      lines.push(`  node ${posixSingleQuote(resolvedCli)} hook run ${hook} ${redir}`);
     }
     lines.push(`fi`);
   }
@@ -89,44 +111,70 @@ export function buildHookBlock(hook: HookName, cliPath?: string, nodePath?: stri
   return lines.join("\n");
 }
 
-function upsertManagedBlock(existing: string | null, block: string): { content: string; changed: boolean } {
+function upsertManagedBlock(
+  existing: string | null,
+  block: string,
+  hookPath: string
+): { content: string; changed: boolean } {
   if (existing === null || !existing.trim()) {
     const content = `#!/bin/sh\n\n${block}\n`;
     return { content, changed: existing !== content };
   }
 
+  const newline = existing.includes("\r\n") ? "\r\n" : "\n";
+  const firstLineEnd = existing.indexOf(newline);
+  const firstLine = firstLineEnd === -1 ? existing : existing.slice(0, firstLineEnd);
+
+  if (firstLine.trim().startsWith("#!") && !isSupportedShellShebang(firstLine)) {
+    return fail(
+      "INVALID_INPUT",
+      `refusing to modify non-shell hook (${firstLine.trim()}): ${hookPath}`
+    );
+  }
+
+  const normalizedBlock = newline === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
   const pattern = new RegExp(
     `${escapeRegExp(HOOK_BLOCK_START)}[\\s\\S]*?${escapeRegExp(HOOK_BLOCK_END)}`,
     "m"
   );
   if (pattern.test(existing)) {
-    const newline = existing.includes("\r\n") ? "\r\n" : "\n";
-    const normalizedBlock = newline === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
     // Use callback replacer so `$` sequences in file paths are inserted literally.
     const replaced = existing.replace(pattern, () => normalizedBlock);
     return { content: replaced, changed: replaced !== existing };
   }
 
-  const newline = existing.includes("\r\n") ? "\r\n" : "\n";
-  const normalizedBlock = newline === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
-  const sep = existing.endsWith(newline) ? newline : `${newline}${newline}`;
-  return { content: `${existing}${sep}${normalizedBlock}${newline}`, changed: true };
+  // Insert right after the shebang (or at top for shebang-less hooks such as Husky v9) so
+  // user commands run last, preserving their exit status and running even if they `exit 0`.
+  if (firstLine.trim().startsWith("#!")) {
+    const rest = firstLineEnd === -1 ? "" : existing.slice(firstLineEnd + newline.length);
+    const trimmedRest = rest.replace(/^(?:\r?\n)+/, "");
+    const suffix = trimmedRest
+      ? `${newline}${newline}${trimmedRest.endsWith(newline) ? trimmedRest : trimmedRest + newline}`
+      : newline;
+    const content = `${firstLine}${newline}${normalizedBlock}${suffix}`;
+    return { content, changed: content !== existing };
+  }
+
+  const trimmedExisting = existing.replace(/^(?:\r?\n)+/, "");
+  const body = trimmedExisting.endsWith(newline) ? trimmedExisting : trimmedExisting + newline;
+  const content = `${normalizedBlock}${newline}${newline}${body}`;
+  return { content, changed: content !== existing };
 }
 
 function removeManagedBlock(existing: string): { content: string | null; changed: boolean } {
   const newline = existing.includes("\r\n") ? "\r\n" : "\n";
   const pattern = new RegExp(
-    `(?:\\r?\\n)?${escapeRegExp(HOOK_BLOCK_START)}[\\s\\S]*?${escapeRegExp(HOOK_BLOCK_END)}(?:\\r?\\n)?`,
+    `(?:^|\\r?\\n)${escapeRegExp(HOOK_BLOCK_START)}[\\s\\S]*?${escapeRegExp(HOOK_BLOCK_END)}(?:\\r?\\n)*`,
     "m"
   );
   if (!pattern.test(existing)) {
     return { content: existing, changed: false };
   }
   const stripped = existing
-    .replace(pattern, () => newline)
+    .replace(pattern, (match) => (match.startsWith("\r") || match.startsWith("\n") ? newline : ""))
     .replace(/(?:\r?\n){3,}/g, `${newline}${newline}`)
     .trim();
-  if (!stripped || /^#!\/bin\/(sh|bash)\s*$/.test(stripped)) {
+  if (!stripped || /^#!\s*\/[^\r\n]*$/.test(stripped)) {
     return { content: null, changed: true };
   }
   return { content: stripped + newline, changed: true };
@@ -178,7 +226,7 @@ export async function installHooks(opts: HookManageOptions = {}): Promise<HookMa
 
     const existing = stat ? await fs.readFile(hookPath, "utf8") : null;
     const block = buildHookBlock(hook, opts.cliPath, opts.nodePath);
-    const { content, changed } = upsertManagedBlock(existing, block);
+    const { content, changed } = upsertManagedBlock(existing, block, hookPath);
 
     const action: HookManageAction["action"] =
       existing === null ? "create" : changed ? "update" : "unchanged";
@@ -278,6 +326,13 @@ async function getChangedFilesInHead(cwd: string): Promise<string[]> {
     .filter(Boolean);
 }
 
+async function isMergeCommitHead(cwd: string): Promise<boolean> {
+  const line = await runGitOptional(["rev-list", "--parents", "-n", "1", "HEAD"], cwd);
+  if (!line) return false;
+  // Format: "<commit> <parent1> [<parent2> ...]"; > 2 tokens means 2+ parents (merge commit).
+  return line.trim().split(/\s+/).length > 2;
+}
+
 export async function buildHookDraftDescription(
   cwd: string,
   branch: string
@@ -350,16 +405,21 @@ export async function runPostCommitHook(opts: RunHookOptions = {}): Promise<Post
   if (await isGitOperationInProgress(ctx.gitDir)) {
     return { action: "skipped", reason: "git-operation" };
   }
+  // Git removes MERGE_HEAD before post-commit runs, so inspect HEAD parents directly.
+  if (await isMergeCommitHead(ctx.root)) {
+    return { action: "skipped", reason: "merge-commit" };
+  }
 
+  const key = `${ctx.project}/${ctx.branch}`;
   const initFlag = await runGitOptional(
     ["config", "--local", "--get", `branch.${ctx.branch}.ctxbin-init`],
     ctx.root
   );
-  if (initFlag === "synced" || initFlag === "pending") {
+  // Key-qualified flag ensures `git branch -m` re-tracks the renamed branch under its new key.
+  if (initFlag === `synced:${key}` || initFlag === `pending:${key}`) {
     return { action: "skipped", reason: "already-initialized" };
   }
 
-  const key = `${ctx.project}/${ctx.branch}`;
   const { desc, descSource } = await buildHookDraftDescription(ctx.root, ctx.branch);
   const nowIso = (opts.now ?? new Date()).toISOString();
   const record: BranchRecord = {
@@ -373,7 +433,7 @@ export async function runPostCommitHook(opts: RunHookOptions = {}): Promise<Post
   };
 
   await writePendingBranch(ctx.gitCommonDir, key, record, ctx.branch);
-  await runGitOptional(["config", "--local", `branch.${ctx.branch}.ctxbin-init`, "pending"], ctx.root);
+  await runGitOptional(["config", "--local", `branch.${ctx.branch}.ctxbin-init`, `pending:${key}`], ctx.root);
 
   try {
     let store = opts.store;
