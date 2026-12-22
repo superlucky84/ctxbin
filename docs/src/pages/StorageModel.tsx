@@ -61,9 +61,26 @@ HGET skill fp-pack
 HDEL skill fp-pack`}
       />
 
+      <h3>Branch (branch, optional)</h3>
+      <CodeBlock
+        language="text"
+        code={`Redis Key (HASH): branch
+Field           : {project}/{branch}
+Value           : JSON string ({ version, status, desc, createdAt, updatedAt, doneAt?, by? })`}
+      />
+      <CodeBlock
+        language="bash"
+        code={`# Redis equivalent
+HSET branch my-project/feat/login '{"version":1,"status":"active","desc":"...","createdAt":"...","updatedAt":"..."}'
+HGET branch my-project/feat/login
+HGETALL branch
+HDEL branch my-project/feat/login`}
+      />
+      <p>The <code>branch</code> hash stays completely separate from <code>ctx</code>. Listing branches checks <code>ctx</code> existence best-effort via <code>HKEYS ctx</code> without downloading context bodies. See <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch commands</span>.</p>
+
       <h2>Local Installation State</h2>
       <p>Sync reads included hashes with HGETALL and filters selected names before validation/downloads; excluded resource hashes are unused. It does not access ctx, create another Redis hash, or write to the remote store. Native local formats are generated from the downloaded definitions.</p>
-      <p>Each destination stores .ctxbin-sync.json with item ownership and a digest of the source URL. --prune deletes only local installs tracked to the same source and absent remotely. Installing a same-name item from another store transfers ownership; other-store and unmanaged items remain. This manifest is separate from ~/.ctxbin/config.json credentials. See <span onClick={() => navigateTo('/commands/sync')} class="text-indigo-600 hover:underline cursor-pointer">sync commands</span>.</p>
+      <p>Each destination stores .ctxbin-sync.json with item ownership and a digest of the source URL. --prune deletes only local installs tracked to the same source and absent remotely. Installing a same-name item from another store transfers ownership; other-store and unmanaged items remain. Bundled skill installs from <span onClick={() => navigateTo('/commands/agents-install')} class="text-indigo-600 hover:underline cursor-pointer">agents install</span> are tracked separately in <code>.ctxbin-bundled.json</code> so <code>sync --prune</code> never removes them. Both manifests are separate from ~/.ctxbin/config.json credentials. See <span onClick={() => navigateTo('/commands/sync')} class="text-indigo-600 hover:underline cursor-pointer">sync commands</span>.</p>
 
       <h2>Internal Store Interface</h2>
       <CodeBlock
@@ -73,6 +90,7 @@ HDEL skill fp-pack`}
   set(hash: string, field: string, value: string): void;
   delete(hash: string, field: string): void;
   list(hash: string): Array<{ field: string; value: string }>;
+  keys?(hash: string): string[];
 }`}
       />
 

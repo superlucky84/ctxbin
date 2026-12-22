@@ -57,6 +57,17 @@ CTXBIN_STORE_TOKEN: ...`}
 "npx ctxbin으로 현재 컨텍스트를 불러와줘."`}
       />
 
+      <h3>방법 3: 글로벌 내장 스킬 설치 (Claude Code, Codex, Antigravity)</h3>
+      <p>저장소마다 지침 파일을 복사하지 않고 기본 <code>ctxbin</code> 스킬을 한 번에 글로벌 설치할 수 있습니다(Upstash 자격 증명 불필요):</p>
+      <CodeBlock
+        language="bash"
+        code={`npx ctxbin agents install --dry-run
+npx ctxbin agents install`}
+      />
+      <p>
+        자세한 옵션은 <span onClick={() => navigateTo('/commands/agents-install')} class="text-indigo-600 hover:underline cursor-pointer">agents install</span>, 선택적 브랜치 추적(<code>--ext branch</code>)은 <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch 명령어</span>에서 확인하세요.
+      </p>
+
       <h3>에이전트로 스킬 관리</h3>
       <p>에이전트에게 스킬 저장도 요청할 수 있습니다:</p>
       <CodeBlock

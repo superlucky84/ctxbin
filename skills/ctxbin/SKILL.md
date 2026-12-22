@@ -5,7 +5,7 @@ All `ctx`, `agent`, and `skill` `save`, `load`, `list`, and `delete` commands re
 `sync`, `backup`, and `restore` also require remote-store access, including previews.
 Sync downloads selected skillrefs from GitHub; backup/restore preserve their stored references.
 Do not run those commands first in a restricted sandbox, network-disabled runner, or any environment that is likely to block outbound HTTPS.
-`help` is local-only; the remote store is not involved.
+`help` and `agents install` are local-only; the remote store is not involved.
 
 > Quick decision:
 > - Remote command? Run it first in an `unrestricted` or `network-enabled` environment.
@@ -43,8 +43,8 @@ npx ctxbin ctx save --file ctx-pending.md
 
 ## Purpose
 Help agents preserve and restore branch-scoped project context so the next agent can continue work without re-explanation.
-Store reusable skills and agent rules remotely, then install them into local Claude Code,
-Codex, or Antigravity when the user requests it.
+Store reusable skills and agent rules remotely, install them into local Claude Code, Codex, or Antigravity via `sync`,
+or install this bundled `ctxbin` skill locally via `agents install`.
 
 ## Command overview
 
@@ -53,6 +53,7 @@ Codex, or Antigravity when the user requests it.
 | `ctx save/load/list/delete` | Store and retrieve branch context |
 | `agent save/load/list/delete` | Manage remote agent Markdown |
 | `skill save/load/list/delete` | Manage remote Markdown, directory bundles, and GitHub references |
+| `agents install [--ext branch]` | Install bundled `ctxbin` skill locally (add `--ext branch` for optional branch tracking skill) |
 | `sync --target claude\|codex\|antigravity\|all` | Install all or explicitly selected remote skills/agents locally |
 | `backup --file <path>` | Export all remote skills/agents as original stored values |
 | `restore --file <path>` | Recover backed-up values into the configured remote store |
@@ -430,6 +431,23 @@ Potential problems, warnings, or things to watch out for.
 - Omit sections that don't apply (e.g., no `# risks` if none)
 - Keep each section concise but informative
 - `# decisions` is most valuable for handoffs; capture the why
+
+## Install bundled ctxbin skill locally (`agents install`)
+Install this bundled `ctxbin` skill directly into Claude Code, Codex, or Antigravity without Upstash credentials or network access:
+
+```bash
+npx ctxbin agents install --dry-run
+npx ctxbin agents install
+npx ctxbin agents install --target all
+npx ctxbin agents install --local
+# Optional: also install the branch-tracking extension skill (`ctxbin-branch`)
+npx ctxbin agents install --ext branch
+```
+
+- Default `agents install` installs only the core `ctxbin` skill (context handoff, skills/agents, sync, backup/restore).
+- Pass `--ext branch` (or `--ext all`) to also install the optional `ctxbin-branch` extension skill for tracking active/completed branches (`ctxbin branch`).
+- When `--target` is omitted, `agents install` auto-detects installed clients in `$HOME` (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
+- Bundled installs are tracked in `.ctxbin-bundled.json` (separate from `.ctxbin-sync.json`), so `ctxbin sync --prune` never deletes them.
 
 ## Storage Model (ctx)
 Context is stored in Upstash Redis hash `ctx` under field `{project}/{branch}`.

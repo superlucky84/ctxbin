@@ -6,6 +6,7 @@ export interface Store {
   set(hash: string, field: string, value: string): Promise<void>;
   delete(hash: string, field: string): Promise<void>;
   list(hash: string): Promise<Array<{ field: string; value: string }>>;
+  keys?(hash: string): Promise<string[]>;
 }
 
 interface UpstashResponse<T> {
@@ -71,6 +72,21 @@ export function createStore(url: string, token: string): Store {
     },
     async delete(hash, field) {
       await command<number>("HDEL", hash, field);
+    },
+    async keys(hash) {
+      const result = await command<unknown>("HKEYS", hash);
+      if (!Array.isArray(result)) {
+        return fail("NETWORK", "store response for HKEYS was not an array");
+      }
+      const fields: string[] = [];
+      for (const field of result) {
+        if (typeof field !== "string") {
+          return fail("NETWORK", "store response for HKEYS contained invalid entries");
+        }
+        fields.push(field);
+      }
+      fields.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      return fields;
     },
     async list(hash) {
       const result = await command<unknown>("HGETALL", hash);

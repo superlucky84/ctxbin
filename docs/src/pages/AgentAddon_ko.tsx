@@ -77,6 +77,8 @@ export const AgentAddonKo = mount(() => {
 
       <p>가이드에는 컨텍스트 전달과 원격 스킬·에이전트의 Claude Code, Codex, Antigravity 설치가 포함됩니다. 일반 작업에서는 로컬 정의를 사용하고, 사용자가 동기화를 요청하면 --target으로 대상을 선택하세요. 미리보기와 설치 이력에 한정한 삭제는 <span onClick={() => navigateTo('/commands/sync')} class="text-indigo-600 hover:underline cursor-pointer">sync 명령어</span>에서 확인할 수 있습니다.</p>
 
+      <p>저장소마다 이 블록을 복사하는 대신 기본 <code>ctxbin</code> 스킬을 글로벌에 한 번 설치하고 싶다면 <code>npx ctxbin agents install</code>을 사용하세요(<span onClick={() => navigateTo('/commands/agents-install')} class="text-indigo-600 hover:underline cursor-pointer">agents install</span> 참고).</p>
+
       <p class="mt-6 text-sm">
         원본: <a href="https://github.com/superlucky84/ctxbin/blob/main/agent-addon.md" target="_blank" rel="noopener noreferrer">GitHub의 agent-addon.md</a>
       </p>

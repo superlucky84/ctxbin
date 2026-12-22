@@ -14,3 +14,46 @@ export { normalizeSkillMarkdown, renderAgentMarkdown, validateInstallName, SYNC_
 export type { SyncTarget } from "./install-format";
 export { backupResources, parseResourceBackup, readResourceBackup, restoreResources } from "./backup";
 export type { ResourceBackup, RestoreAction } from "./backup";
+export { createStore } from "./store";
+export type { Store } from "./store";
+export {
+  BRANCH_HASH,
+  normalizeActor,
+  normalizeBranchDesc,
+  validateBranchKey,
+  splitBranchKey,
+  parseBranchRecord,
+  serializeBranchRecord,
+  setBranch,
+  markBranchDone,
+  loadBranch,
+  listBranches,
+  deleteBranch,
+  formatBranchList,
+  formatBranchDetail,
+} from "./branch";
+export type {
+  BranchStatus,
+  BranchRecord,
+  BranchListItem,
+  SetBranchOptions,
+  MarkBranchDoneOptions,
+  ListBranchesOptions,
+} from "./branch";
+export { getGitContext, tryGetGitContext, inferCtxKey, inferBranchKey } from "./git";
+export type { GitContext } from "./git";
+export {
+  BUNDLED_SKILL_NAME,
+  BUNDLED_MANIFEST,
+  BUNDLED_EXTENSIONS,
+  AGENTS_TARGET_ERROR,
+  resolveBundledExtensions,
+  detectInstalledClients,
+  installBundledAgentSkill,
+} from "./agents-install";
+export type {
+  BundledExtension,
+  BundledSkillEntry,
+  AgentsInstallOptions,
+  AgentsInstallAction,
+} from "./agents-install";

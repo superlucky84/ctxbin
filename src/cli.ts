@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { formatError, fail } from "./errors";
 import { loadConfig, writeConfig } from "./config";
 import { createStore } from "./store";
-import { inferCtxKey } from "./git";
+import { inferCtxKey, tryGetGitContext } from "./git";
 import { extractSkillpackToDir } from "./skillpack";
 import { loadSkillrefToDir } from "./skillref";
 import { detectSkillValueType } from "./value";
@@ -16,6 +16,25 @@ import { injectMetadata, stripMetadata, extractMetadata, formatMetadataBlock } f
 import { resolveSyncSelection, syncResources, syncSourceId, SyncOptions, SYNC_TARGET_ERROR } from "./sync";
 import { isSyncTarget } from "./install-format";
 import { backupResources, readResourceBackup, resolveBackupFile, restoreResources } from "./backup";
+import {
+  setBranch,
+  markBranchDone,
+  loadBranch,
+  listBranches,
+  deleteBranch,
+  formatBranchList,
+  formatBranchDetail,
+  isBranchStatus,
+  normalizeBranchDesc,
+  validateBranchKey,
+  type BranchStatus,
+} from "./branch";
+import {
+  BUNDLED_EXTENSIONS,
+  installBundledAgentSkill,
+  resolveBundledExtensions,
+  type AgentsInstallOptions,
+} from "./agents-install";
 
 type CliOptions = {
   append: boolean;
@@ -56,6 +75,14 @@ async function main(): Promise<void> {
         "agents-dir": { type: "string" },
         skill: { type: "string", multiple: true },
         agent: { type: "string", multiple: true },
+        desc: { type: "string" },
+        status: { type: "string" },
+        all: { type: "boolean" },
+        project: { type: "string" },
+        json: { type: "boolean" },
+        "with-ctx": { type: "boolean" },
+        local: { type: "boolean" },
+        ext: { type: "string", multiple: true },
       },
       allowPositionals: true,
     }));
@@ -73,6 +100,19 @@ async function main(): Promise<void> {
   }
 
   const syncFlags = ["target", "dry-run", "prune", "force", "skills-dir", "agents-dir", "skill", "agent"];
+  const branchOnlyFlags = ["desc", "status", "all", "project", "json", "with-ctx"];
+  const agentsOnlyFlags = ["local", "ext"];
+
+  if (resource === "agents") {
+    await handleAgentsCli(command, keyArg, extra, values);
+    return;
+  }
+
+  if (resource === "branch") {
+    await handleBranchCli(command, keyArg, extra, values);
+    return;
+  }
+
   if (resource === "backup" || resource === "restore") {
     if (command || keyArg || extra.length) return fail("INVALID_INPUT", `${resource} does not accept positional arguments`);
     const allowed = resource === "backup" ? ["file", "force"] : ["file", "force", "dry-run"];
@@ -128,6 +168,14 @@ async function main(): Promise<void> {
   }
   if (syncFlags.some(flag => values[flag] !== undefined)) {
     return fail("INVALID_INPUT", "sync flags are only valid for sync");
+  }
+  if (branchOnlyFlags.some(flag => values[flag] !== undefined)) {
+    const bad = branchOnlyFlags.find(flag => values[flag] !== undefined)!;
+    return fail("INVALID_INPUT", `--${bad} is only valid for branch commands`);
+  }
+  if (agentsOnlyFlags.some(flag => values[flag] !== undefined)) {
+    const bad = agentsOnlyFlags.find(flag => values[flag] !== undefined)!;
+    return fail("INVALID_INPUT", `--${bad} is only valid for agents install`);
   }
 
   if (resource === "init") {
@@ -471,18 +519,212 @@ function isEnvTruthy(value: string | undefined): boolean {
   return normalized === "1" || normalized === "true" || normalized === "yes";
 }
 
+async function handleBranchCli(
+  command: string | undefined,
+  keyArg: string | undefined,
+  extra: string[],
+  values: Record<string, unknown>
+): Promise<void> {
+  if (!command) {
+    return fail("INVALID_INPUT", "missing branch command (expected set, done, load, list, or delete)");
+  }
+  if (extra.length > 0) {
+    return fail("INVALID_INPUT", "too many positional arguments");
+  }
+
+  const allowedByCmd: Record<string, string[]> = {
+    set: ["desc", "status", "by"],
+    done: ["desc", "by"],
+    load: ["json"],
+    list: ["all", "project", "status", "json"],
+    delete: ["with-ctx"],
+  };
+
+  if (!Object.hasOwn(allowedByCmd, command)) {
+    return fail("INVALID_INPUT", `unknown branch command: ${command}`);
+  }
+
+  const allowed = allowedByCmd[command];
+  const unexpected = Object.keys(values).filter((flag) => !allowed.includes(flag));
+  if (unexpected.length) {
+    return fail("INVALID_INPUT", `branch ${command} does not accept --${unexpected[0]}`);
+  }
+
+  if (command === "list" && keyArg) {
+    return fail("INVALID_INPUT", "branch list does not accept a key");
+  }
+
+  if (command === "set" && typeof values.desc !== "string") {
+    return fail("INVALID_INPUT", "branch set requires --desc <summary>");
+  }
+
+  if (typeof values.desc === "string") {
+    normalizeBranchDesc(values.desc);
+  }
+
+  if (values.status !== undefined && !isBranchStatus(values.status)) {
+    return fail("INVALID_INPUT", `invalid --status value: ${String(values.status)}; expected active or done`);
+  }
+
+  if (values.project !== undefined) {
+    if (typeof values.project !== "string" || !values.project.trim()) {
+      return fail("INVALID_INPUT", "--project must not be empty");
+    }
+  }
+
+  if (command === "list" && values.all && values.project !== undefined) {
+    return fail("INVALID_INPUT", "--all cannot be combined with --project");
+  }
+
+  if (keyArg !== undefined) {
+    validateBranchKey(keyArg);
+  }
+
+  const warn = (message: string) => {
+    process.stderr.write(`CTXBIN_WARN: ${message.replace(/[\r\n]+/g, " ")}\n`);
+  };
+
+  const quietGit = Boolean(keyArg || command === "list");
+  const gitCtx = await tryGetGitContext(undefined, { quiet: quietGit });
+
+  if (command === "list") {
+    const config = await loadConfig();
+    const store = createStore(config.url, config.token);
+    const explicitProject = typeof values.project === "string" ? values.project.trim() : undefined;
+    const all = Boolean(values.all) || (!explicitProject && !gitCtx);
+    const project = explicitProject ?? gitCtx?.project;
+    const items = await listBranches(store, {
+      all,
+      project,
+      status: values.status as BranchStatus | undefined,
+      onWarning: warn,
+    });
+    if (values.json) {
+      process.stdout.write(JSON.stringify(items, null, 2) + "\n");
+    } else {
+      process.stdout.write(formatBranchList(items, { showProject: true }));
+    }
+    return;
+  }
+
+  let key: string;
+  if (keyArg) {
+    key = validateBranchKey(keyArg);
+  } else {
+    if (!gitCtx) {
+      return fail("NOT_IN_GIT", "not inside a git repository");
+    }
+    if (gitCtx.detached) {
+      return fail("INVALID_INPUT", "cannot infer branch key on detached HEAD; pass an explicit <project>/<branch> key");
+    }
+    key = `${gitCtx.project}/${gitCtx.branch}`;
+  }
+  const config = await loadConfig();
+  const store = createStore(config.url, config.token);
+
+  switch (command) {
+    case "set": {
+      await setBranch(store, key, {
+        desc: values.desc as string,
+        status: values.status as BranchStatus | undefined,
+        by: values.by as string | undefined,
+      });
+      emitOk("branch", "saved", key);
+      return;
+    }
+    case "done": {
+      await markBranchDone(store, key, {
+        desc: values.desc as string | undefined,
+        by: values.by as string | undefined,
+      });
+      emitOk("branch", "saved", key);
+      return;
+    }
+    case "load": {
+      const item = await loadBranch(store, key);
+      if (values.json) {
+        process.stdout.write(JSON.stringify(item, null, 2) + "\n");
+      } else {
+        process.stdout.write(formatBranchDetail(item));
+      }
+      return;
+    }
+    case "delete": {
+      await deleteBranch(store, key, {
+        withCtx: Boolean(values["with-ctx"]),
+      });
+      emitOk("branch", "deleted", key);
+      return;
+    }
+  }
+}
+
+async function handleAgentsCli(
+  command: string | undefined,
+  keyArg: string | undefined,
+  extra: string[],
+  values: Record<string, unknown>
+): Promise<void> {
+  if (command !== "install") {
+    return fail("INVALID_INPUT", command ? `unknown agents command: ${command} (expected install)` : "missing agents command (expected install)");
+  }
+  if (keyArg || extra.length > 0) {
+    return fail("INVALID_INPUT", "agents install does not accept positional arguments");
+  }
+  const allowed = ["target", "dry-run", "force", "local", "skills-dir", "ext"];
+  const unexpected = Object.keys(values).filter((flag) => !allowed.includes(flag));
+  if (unexpected.length) {
+    return fail("INVALID_INPUT", `agents install does not accept --${unexpected[0]}`);
+  }
+
+  const extKeys = resolveBundledExtensions(values.ext as string[] | undefined);
+  const skillContent = await loadBundledSkill();
+  if (!skillContent) {
+    return fail("IO", "bundled skill not found");
+  }
+
+  const extraSkills: Array<{ name: string; content: string }> = [];
+  for (const extKey of extKeys) {
+    const skillName = BUNDLED_EXTENSIONS[extKey];
+    const content = await loadBundledSkillByName(skillName);
+    if (!content) {
+      return fail("IO", `bundled extension skill not found: ${skillName}`);
+    }
+    extraSkills.push({ name: skillName, content });
+  }
+
+  const actions = await installBundledAgentSkill({
+    skillContent,
+    extraSkills,
+    target: values.target as AgentsInstallOptions["target"],
+    local: Boolean(values.local),
+    skillsDir: values["skills-dir"] as string | undefined,
+    dryRun: Boolean(values["dry-run"]),
+    force: Boolean(values.force),
+  });
+
+  for (const action of actions) {
+    const prefix = values["dry-run"] ? "dry-run\t" : "";
+    process.stdout.write(`${prefix}${action.action}\t${action.target}\t${action.resource}\t${action.name}\t${action.path}\n`);
+  }
+}
+
 main().catch((err) => {
   process.stderr.write(formatError(err) + "\n");
   process.exit(1);
 });
 
-async function loadBundledSkill(): Promise<string | null> {
+async function loadBundledSkillByName(name: string): Promise<string | null> {
   try {
-    const bundled = path.resolve(__dirname, "skills", "ctxbin", "SKILL.md");
+    const bundled = path.resolve(__dirname, "skills", name, "SKILL.md");
     return await fs.readFile(bundled, "utf8");
   } catch {
     return null;
   }
+}
+
+async function loadBundledSkill(): Promise<string | null> {
+  return loadBundledSkillByName("ctxbin");
 }
 
 function getVersion(): string {
