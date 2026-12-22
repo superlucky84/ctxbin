@@ -32,7 +32,7 @@ npx ctxbin branch delete my-project/feat/scroll --with-ctx
 ```
 
 ## Agent Workflow Rules (Local and Cloud)
-1. **New branch first commit (once)**: When you create a new working branch (`git checkout -b` / `git switch -c`, excluding `main`/`master`/`develop`) and make its first commit, run `ctxbin branch set --desc "<summary>" --by <agent>` **once**.
-2. **Do not check or save on every commit**: On subsequent commits or when continuing work on an already-existing branch, do **not** run `ctxbin branch load` or `ctxbin branch set` on each commit. Only update `--desc` if the user explicitly asks.
+1. **First commit on this branch in this session (once)**: On any working branch (excluding `main`/`master`/`develop`), when you make your first commit on that branch in the current session — and have not already run `ctxbin branch set` for it in this session — run `ctxbin branch set --desc "<summary>" --by <agent>` **once**. Do **not** call `ctxbin branch load` beforehand to check; rely only on what you know in the current session.
+2. **Do not check or save on every commit**: After you have already run `ctxbin branch set` for this branch in the current session, do **not** run `ctxbin branch load` or `ctxbin branch set` again on subsequent commits. Only update `--desc` if the user explicitly asks.
 3. **Final completion (`done`)**: When the user asks to mark work done (or wraps up the branch with a final completion commit), run `ctxbin branch done --desc "<final summary>" --by <agent>`. This works even if the branch was not previously registered. **Never** auto-delete the git branch, `branch` entry, or `ctx` entry unless the user explicitly selects which completed branches to delete.
 4. **Listing & manual cleanup**: Run `ctxbin branch list` (or `--status done` / `--all`) when the user asks to review branches. Only delete a `branch` record (and optionally `--with-ctx`) after the user explicitly chooses which completed branches to remove.
