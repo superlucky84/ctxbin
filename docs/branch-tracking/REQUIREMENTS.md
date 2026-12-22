@@ -1,7 +1,7 @@
 # Branch tracking & global agent install — requirements
 
 Canonical documents live in `docs/branch-tracking/`.
-Code scope: `src/branch.ts`, `src/agents-install.ts`, `src/hook.ts`, `src/git.ts`, `src/cli.ts`, `src/index.ts`, `skills/ctxbin/SKILL.md`, `scripts/copy-skills.js`, `README.md`, and tests in `tests/`.
+Code scope: `src/branch.ts`, `src/agents-install.ts`, `src/hook.ts`, `src/git.ts`, `src/store.ts`, `src/cli.ts`, `src/index.ts`, `skills/ctxbin/SKILL.md`, `scripts/copy-skills.js`, `README.md`, and tests in `tests/`.
 Work branch: `feat/branch-tracking-and-agents-install`, based on `ctxbin@1.6.0` (`92321c350e49d683ef0eb04e8cc7c1e54701618f`).
 
 ## Problem Statement
@@ -32,7 +32,7 @@ In addition, installing the bundled `ctxbin` skill (`ctxbin help`) globally for 
   - Auto-detects installed clients in `$HOME` when `--target` is omitted (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
   - Protects user-modified or `ctxbin sync`-managed files unless `--force` is passed, and never causes `ctxbin sync --prune` to delete a bundled install.
 - **RQ-7 (First-commit Git hook & sandbox-safe pending outbox)**:
-  - `ctxbin hook install [--dry-run] [--force]` and `ctxbin hook uninstall [--dry-run]` manage clearly delimited managed blocks in repository `post-commit` and `pre-push` hooks without overwriting existing user hooks or breaking Husky/custom `core.hooksPath`.
+  - `ctxbin hook install [--dry-run]` and `ctxbin hook uninstall [--dry-run]` manage clearly delimited managed blocks in repository `post-commit` and `pre-push` hooks without overwriting existing user hooks or breaking Husky/custom `core.hooksPath`.
   - On the first commit on a non-protected branch (`main`, `master`, `develop`, detached `HEAD`, and in-progress merge/rebase/cherry-pick skipped), `ctxbin hook run post-commit` builds a draft description (`branch.<name>.description` if set, otherwise first commit subject, enriched with changed-file hints when the subject is short/generic such as `wip`, `fix`, `test`).
   - Always writes a local pending record under `<git-common-dir>/ctxbin-pending/` first so commits inside network-restricted sandboxes (e.g., Codex) or offline environments succeed with zero delay or failure, then attempts a fast non-blocking remote flush.
 - **RQ-8 (Safe automatic flush without clobbering)**:

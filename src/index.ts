@@ -14,8 +14,11 @@ export { normalizeSkillMarkdown, renderAgentMarkdown, validateInstallName, SYNC_
 export type { SyncTarget } from "./install-format";
 export { backupResources, parseResourceBackup, readResourceBackup, restoreResources } from "./backup";
 export type { ResourceBackup, RestoreAction } from "./backup";
+export { createStore } from "./store";
+export type { Store, CreateStoreOptions } from "./store";
 export {
   BRANCH_HASH,
+  normalizeActor,
   normalizeBranchDesc,
   validateBranchKey,
   splitBranchKey,
@@ -59,6 +62,8 @@ export {
   HOOK_BLOCK_START,
   HOOK_BLOCK_END,
   DEFAULT_PROTECTED_BRANCHES,
+  isEphemeralLauncherPath,
+  buildHookBlock,
   installHooks,
   uninstallHooks,
   isGenericCommitSubject,

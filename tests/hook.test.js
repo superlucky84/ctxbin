@@ -9,14 +9,16 @@ const { execFileSync, spawn } = require("node:child_process");
 const {
   HOOK_BLOCK_START,
   HOOK_BLOCK_END,
+  buildHookBlock,
+  isEphemeralLauncherPath,
   installHooks,
   uninstallHooks,
   runPostCommitHook,
   runPrePushHook,
   readPendingBranches,
-  setBranch,
   parseBranchRecord,
   BRANCH_HASH,
+  CtxbinError,
 } = require("../dist/index.js");
 
 const CLI_PATH = path.join(__dirname, "..", "dist", "cli.js");
@@ -153,7 +155,7 @@ test("post-commit hook skips protected branches, enriches generic wip commits of
     assert.equal(firstRes.action, "pending");
     assert.equal(firstRes.key, "hook-app/feat/scroll-opt");
     assert.equal(firstRes.record.descSource, "auto");
-    assert.match(firstRes.record.desc, /^wip \(src\/handler\.ts \+1 files\)$/);
+    assert.match(firstRes.record.desc, /^wip \(src\/handler\.ts \+1 file\)$/);
 
     const gitCommonDir = path.join(repo, ".git");
     const pending = await readPendingBranches(gitCommonDir);
@@ -225,7 +227,8 @@ test("installed git post-commit hook runs automatically on real git commit witho
 
     const envOffline = {
       ...process.env,
-      HOME: repo, // isolated home with no ~/.ctxbin/config.json
+      HOME: repo,
+      USERPROFILE: repo,
       CTXBIN_STORE_URL: "",
       CTXBIN_STORE_TOKEN: "",
     };
@@ -271,8 +274,20 @@ test("end-to-end integration: agents install -> hook install -> offline commit -
         map.set(args[1], args[2]);
         data.set(args[0], map);
         result = 1;
+      } else if (cmd === "HSETNX") {
+        const map = data.get(args[0]) ?? new Map();
+        if (map.has(args[1])) {
+          result = 0;
+        } else {
+          map.set(args[1], args[2]);
+          data.set(args[0], map);
+          result = 1;
+        }
       } else if (cmd === "HDEL") {
         result = data.get(args[0])?.delete(args[1]) ? 1 : 0;
+      } else if (cmd === "HKEYS") {
+        const map = data.get(args[0]);
+        result = map ? [...map.keys()] : [];
       } else if (cmd === "HGETALL") {
         const map = data.get(args[0]);
         const flat = [];
@@ -294,8 +309,8 @@ test("end-to-end integration: agents install -> hook install -> offline commit -
     await fs.writeFile(path.join(repo, "package.json"), JSON.stringify({ name: "e2e-proj" }));
     initRepo(repo);
 
-    const envOffline = { ...process.env, HOME: home, CTXBIN_STORE_URL: "", CTXBIN_STORE_TOKEN: "" };
-    const envOnline = { ...process.env, HOME: home, CTXBIN_STORE_URL: storeUrl, CTXBIN_STORE_TOKEN: "tok" };
+    const envOffline = { ...process.env, HOME: home, USERPROFILE: home, CTXBIN_STORE_URL: "", CTXBIN_STORE_TOKEN: "" };
+    const envOnline = { ...process.env, HOME: home, USERPROFILE: home, CTXBIN_STORE_URL: storeUrl, CTXBIN_STORE_TOKEN: "tok" };
 
     // 1. Offline global skill install (auto-detects claude + antigravity)
     const agentsRes = await runCli(["agents", "install"], { cwd: repo, env: envOffline });
@@ -364,6 +379,61 @@ test("end-to-end integration: agents install -> hook install -> offline commit -
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(home, { recursive: true, force: true });
+    await fs.rm(repo, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up (H-3, H-4, M-4, L-3): node -x check, dlx detection, $-path update, preflight atomicity, CRLF/0-byte hooks, and non-ASCII filenames", async () => {
+  // H-3: node -x check and ephemeral dlx detection
+  assert.equal(isEphemeralLauncherPath("/tmp/pnpm/dlx/abc/cli.js"), true);
+  assert.equal(isEphemeralLauncherPath("/home/user/.npm/_npx/123/cli.js"), true);
+  assert.equal(isEphemeralLauncherPath("/usr/local/lib/ctxbin/dist/cli.js"), false);
+  const block = buildHookBlock("post-commit", "/opt/ctxbin/dist/cli.js", "/opt/node/bin/node");
+  assert.match(block, /\[ -x '\/opt\/node\/bin\/node' \] && \[ -f '\/opt\/ctxbin\/dist\/cli\.js' \]/);
+  assert.match(block, /elif \[ -f '\/opt\/ctxbin\/dist\/cli\.js' \] && command -v node/);
+
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-hook-review-"));
+  try {
+    await fs.writeFile(path.join(repo, "package.json"), JSON.stringify({ name: "review-hook-app" }));
+    initRepo(repo);
+    const hooksDir = path.join(repo, ".git", "hooks");
+
+    // M-4: if pre-push is a symlink, installHooks fails preflight without creating post-commit
+    await fs.symlink("/tmp/does-not-matter", path.join(hooksDir, "pre-push"));
+    await assert.rejects(
+      () => installHooks({ cwd: repo, cliPath: CLI_PATH }),
+      (err) => err instanceof CtxbinError && err.code === "INVALID_PATH"
+    );
+    await assert.rejects(() => fs.stat(path.join(hooksDir, "post-commit")));
+    await fs.unlink(path.join(hooksDir, "pre-push"));
+
+    // H-4: updating managed block with `$` in path preserves literal `$&` / `$$`
+    await installHooks({ cwd: repo, cliPath: "/tmp/first/cli.js" });
+    const dollarPath = "/tmp/dir$$&$1/cli.js";
+    await installHooks({ cwd: repo, cliPath: dollarPath });
+    const updatedHook = await fs.readFile(path.join(hooksDir, "post-commit"), "utf8");
+    assert.ok(updatedHook.includes(dollarPath), `expected literal ${dollarPath} in:\n${updatedHook}`);
+
+    // L-3: 0-byte hook file gets #!/bin/sh shebang, and CRLF hook uninstall leaves no stray \r
+    await uninstallHooks({ cwd: repo });
+    await fs.writeFile(path.join(hooksDir, "post-commit"), "", { mode: 0o644 });
+    await fs.writeFile(path.join(hooksDir, "pre-push"), "#!/bin/sh\r\necho keep-me\r\n", { mode: 0o755 });
+    await installHooks({ cwd: repo, cliPath: CLI_PATH });
+    const zeroHook = await fs.readFile(path.join(hooksDir, "post-commit"), "utf8");
+    assert.ok(zeroHook.startsWith("#!/bin/sh\n"));
+    await uninstallHooks({ cwd: repo });
+    const crlfAfter = await fs.readFile(path.join(hooksDir, "pre-push"), "utf8");
+    assert.equal(crlfAfter, "#!/bin/sh\r\necho keep-me\r\n");
+
+    // L-3: non-ASCII filename is not octal-escaped in wip file hint
+    execFileSync("git", ["checkout", "-b", "feat/korean-file"], { cwd: repo, stdio: "ignore" });
+    await fs.writeFile(path.join(repo, "한글파일.txt"), "hello\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "wip"], { cwd: repo, stdio: "ignore" });
+    const koreanRes = await runPostCommitHook({ cwd: repo, store: createMemoryStore() });
+    assert.equal(koreanRes.action, "synced");
+    assert.equal(koreanRes.record.desc, "wip (한글파일.txt)");
+  } finally {
     await fs.rm(repo, { recursive: true, force: true });
   }
 });

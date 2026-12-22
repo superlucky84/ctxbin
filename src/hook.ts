@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
+import { randomBytes } from "node:crypto";
 import { fail } from "./errors";
+import { safeChmod } from "./chmod";
 import { loadConfig } from "./config";
 import { createStore, type Store } from "./store";
 import { getGitHooksDir, runGitOptional, tryGetGitContext } from "./git";
@@ -50,17 +52,23 @@ function posixSingleQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-function buildHookBlock(hook: HookName, cliPath?: string, nodePath?: string): string {
+export function isEphemeralLauncherPath(filePath: string): boolean {
+  return /(?:^|[\\/])(?:_npx|dlx(?:-[^\\/]+)?|pnpm[\\/]dlx|yarn[\\/]dlx)(?:[\\/]|$)/i.test(filePath);
+}
+
+export function buildHookBlock(hook: HookName, cliPath?: string, nodePath?: string): string {
   const effectiveNode = nodePath ?? process.execPath;
   const resolvedCli = cliPath ? path.resolve(cliPath) : undefined;
-  const isEphemeralNpx = resolvedCli ? /[\\/]_npx[\\/]/.test(resolvedCli) : false;
+  const ephemeral = resolvedCli ? isEphemeralLauncherPath(resolvedCli) : false;
 
   const lines = [HOOK_BLOCK_START];
-  if (resolvedCli && !isEphemeralNpx) {
-    lines.push(`if [ -f ${posixSingleQuote(resolvedCli)} ]; then`);
+  if (resolvedCli && !ephemeral) {
+    lines.push(`if [ -x ${posixSingleQuote(effectiveNode)} ] && [ -f ${posixSingleQuote(resolvedCli)} ]; then`);
     lines.push(
       `  ${posixSingleQuote(effectiveNode)} ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`
     );
+    lines.push(`elif [ -f ${posixSingleQuote(resolvedCli)} ] && command -v node >/dev/null 2>&1; then`);
+    lines.push(`  node ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`);
     lines.push(`elif command -v ctxbin >/dev/null 2>&1; then`);
     lines.push(`  ctxbin hook run ${hook} >/dev/null 2>&1 || true`);
     lines.push(`fi`);
@@ -68,10 +76,12 @@ function buildHookBlock(hook: HookName, cliPath?: string, nodePath?: string): st
     lines.push(`if command -v ctxbin >/dev/null 2>&1; then`);
     lines.push(`  ctxbin hook run ${hook} >/dev/null 2>&1 || true`);
     if (resolvedCli) {
-      lines.push(`elif [ -f ${posixSingleQuote(resolvedCli)} ]; then`);
+      lines.push(`elif [ -x ${posixSingleQuote(effectiveNode)} ] && [ -f ${posixSingleQuote(resolvedCli)} ]; then`);
       lines.push(
         `  ${posixSingleQuote(effectiveNode)} ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`
       );
+      lines.push(`elif [ -f ${posixSingleQuote(resolvedCli)} ] && command -v node >/dev/null 2>&1; then`);
+      lines.push(`  node ${posixSingleQuote(resolvedCli)} hook run ${hook} >/dev/null 2>&1 || true`);
     }
     lines.push(`fi`);
   }
@@ -80,8 +90,9 @@ function buildHookBlock(hook: HookName, cliPath?: string, nodePath?: string): st
 }
 
 function upsertManagedBlock(existing: string | null, block: string): { content: string; changed: boolean } {
-  if (existing === null) {
-    return { content: `#!/bin/sh\n\n${block}\n`, changed: true };
+  if (existing === null || !existing.trim()) {
+    const content = `#!/bin/sh\n\n${block}\n`;
+    return { content, changed: existing !== content };
   }
 
   const pattern = new RegExp(
@@ -89,27 +100,36 @@ function upsertManagedBlock(existing: string | null, block: string): { content: 
     "m"
   );
   if (pattern.test(existing)) {
-    const replaced = existing.replace(pattern, block);
+    const newline = existing.includes("\r\n") ? "\r\n" : "\n";
+    const normalizedBlock = newline === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
+    // Use callback replacer so `$` sequences in file paths are inserted literally.
+    const replaced = existing.replace(pattern, () => normalizedBlock);
     return { content: replaced, changed: replaced !== existing };
   }
 
-  const sep = existing.endsWith("\n") ? "\n" : "\n\n";
-  return { content: `${existing}${sep}${block}\n`, changed: true };
+  const newline = existing.includes("\r\n") ? "\r\n" : "\n";
+  const normalizedBlock = newline === "\r\n" ? block.replace(/\n/g, "\r\n") : block;
+  const sep = existing.endsWith(newline) ? newline : `${newline}${newline}`;
+  return { content: `${existing}${sep}${normalizedBlock}${newline}`, changed: true };
 }
 
 function removeManagedBlock(existing: string): { content: string | null; changed: boolean } {
+  const newline = existing.includes("\r\n") ? "\r\n" : "\n";
   const pattern = new RegExp(
-    `\\n?${escapeRegExp(HOOK_BLOCK_START)}[\\s\\S]*?${escapeRegExp(HOOK_BLOCK_END)}\\n?`,
+    `(?:\\r?\\n)?${escapeRegExp(HOOK_BLOCK_START)}[\\s\\S]*?${escapeRegExp(HOOK_BLOCK_END)}(?:\\r?\\n)?`,
     "m"
   );
   if (!pattern.test(existing)) {
     return { content: existing, changed: false };
   }
-  const stripped = existing.replace(pattern, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const stripped = existing
+    .replace(pattern, () => newline)
+    .replace(/(?:\r?\n){3,}/g, `${newline}${newline}`)
+    .trim();
   if (!stripped || /^#!\/bin\/(sh|bash)\s*$/.test(stripped)) {
     return { content: null, changed: true };
   }
-  return { content: stripped + "\n", changed: true };
+  return { content: stripped + newline, changed: true };
 }
 
 function escapeRegExp(input: string): string {
@@ -125,10 +145,30 @@ async function lstatOrNull(filePath: string) {
   }
 }
 
+async function atomicWriteHookFile(filePath: string, content: string, mode: number): Promise<void> {
+  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, content, { encoding: "utf8", mode });
+    await safeChmod(tmp, mode);
+    await fs.rename(tmp, filePath);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
 export async function installHooks(opts: HookManageOptions = {}): Promise<HookManageAction[]> {
   const hooksDir = await getGitHooksDir(opts.cwd);
-  const actions: HookManageAction[] = [];
+  const plans: Array<{
+    action: HookManageAction["action"];
+    hook: HookName;
+    path: string;
+    content: string;
+    changed: boolean;
+    mode: number;
+  }> = [];
 
+  // Phase 1: Preflight validate every hook destination before any write.
   for (const hook of HOOK_NAMES) {
     const hookPath = path.join(hooksDir, hook);
     const stat = await lstatOrNull(hookPath);
@@ -142,32 +182,42 @@ export async function installHooks(opts: HookManageOptions = {}): Promise<HookMa
 
     const action: HookManageAction["action"] =
       existing === null ? "create" : changed ? "update" : "unchanged";
-    actions.push({ action, hook, path: hookPath });
+    const mode = stat ? (stat.mode & 0o777) | 0o111 : 0o755;
+    plans.push({ action, hook, path: hookPath, content, changed, mode });
+  }
 
-    if (!opts.dryRun && changed) {
+  // Phase 2: Apply writes only after all preflight checks pass.
+  if (!opts.dryRun) {
+    const needsWrite = plans.some((p) => p.changed);
+    if (needsWrite) {
       await fs.mkdir(hooksDir, { recursive: true });
-      const tmp = `${hookPath}.${process.pid}.${Date.now()}.tmp`;
-      const mode = stat ? (stat.mode & 0o777) | 0o111 : 0o755;
-      await fs.writeFile(tmp, content, { encoding: "utf8", mode });
-      if (process.platform !== "win32") {
-        await fs.chmod(tmp, mode);
-      }
-      await fs.rename(tmp, hookPath);
+    }
+    for (const plan of plans) {
+      if (!plan.changed) continue;
+      await atomicWriteHookFile(plan.path, plan.content, plan.mode);
     }
   }
 
-  return actions;
+  return plans.map(({ action, hook, path: hookPath }) => ({ action, hook, path: hookPath }));
 }
 
 export async function uninstallHooks(opts: Pick<HookManageOptions, "cwd" | "dryRun"> = {}): Promise<HookManageAction[]> {
   const hooksDir = await getGitHooksDir(opts.cwd);
-  const actions: HookManageAction[] = [];
+  const plans: Array<{
+    action: HookManageAction["action"];
+    hook: HookName;
+    path: string;
+    content: string | null;
+    changed: boolean;
+    mode: number;
+  }> = [];
 
+  // Phase 1: Preflight validate every hook destination before any write/delete.
   for (const hook of HOOK_NAMES) {
     const hookPath = path.join(hooksDir, hook);
     const stat = await lstatOrNull(hookPath);
     if (!stat) {
-      actions.push({ action: "unchanged", hook, path: hookPath });
+      plans.push({ action: "unchanged", hook, path: hookPath, content: null, changed: false, mode: 0o755 });
       continue;
     }
     if (stat.isSymbolicLink() || !stat.isFile()) {
@@ -177,27 +227,33 @@ export async function uninstallHooks(opts: Pick<HookManageOptions, "cwd" | "dryR
     const existing = await fs.readFile(hookPath, "utf8");
     const { content, changed } = removeManagedBlock(existing);
     if (!changed) {
-      actions.push({ action: "unchanged", hook, path: hookPath });
+      plans.push({ action: "unchanged", hook, path: hookPath, content: existing, changed: false, mode: stat.mode & 0o777 });
       continue;
     }
 
-    if (content === null) {
-      actions.push({ action: "delete", hook, path: hookPath });
-      if (!opts.dryRun) {
-        await fs.unlink(hookPath);
-      }
-    } else {
-      actions.push({ action: "update", hook, path: hookPath });
-      if (!opts.dryRun) {
-        const tmp = `${hookPath}.${process.pid}.${Date.now()}.tmp`;
-        const mode = stat.mode & 0o777;
-        await fs.writeFile(tmp, content, { encoding: "utf8", mode });
-        await fs.rename(tmp, hookPath);
+    plans.push({
+      action: content === null ? "delete" : "update",
+      hook,
+      path: hookPath,
+      content,
+      changed: true,
+      mode: stat.mode & 0o777,
+    });
+  }
+
+  // Phase 2: Apply updates/deletions.
+  if (!opts.dryRun) {
+    for (const plan of plans) {
+      if (!plan.changed) continue;
+      if (plan.content === null) {
+        await fs.unlink(plan.path);
+      } else {
+        await atomicWriteHookFile(plan.path, plan.content, plan.mode);
       }
     }
   }
 
-  return actions;
+  return plans.map(({ action, hook, path: hookPath }) => ({ action, hook, path: hookPath }));
 }
 
 export function isGenericCommitSubject(subject: string): boolean {
@@ -212,7 +268,7 @@ export function isGenericCommitSubject(subject: string): boolean {
 
 async function getChangedFilesInHead(cwd: string): Promise<string[]> {
   const diffOut = await runGitOptional(
-    ["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD"],
+    ["-c", "core.quotePath=false", "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", "HEAD"],
     cwd
   );
   if (!diffOut) return [];
@@ -243,7 +299,8 @@ export async function buildHookDraftDescription(
     if (files.length === 1) {
       text = `${text} (${files[0]})`;
     } else if (files.length > 1) {
-      text = `${text} (${files[0]} +${files.length - 1} files)`;
+      const extraCount = files.length - 1;
+      text = `${text} (${files[0]} +${extraCount} ${extraCount === 1 ? "file" : "files"})`;
     }
   }
 
@@ -267,7 +324,7 @@ function getProtectedBranches(): Set<string> {
 }
 
 async function isGitOperationInProgress(gitDir: string): Promise<boolean> {
-  const markers = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD"];
+  const markers = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
   for (const marker of markers) {
     if (await lstatOrNull(path.join(gitDir, marker))) {
       return true;

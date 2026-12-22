@@ -183,6 +183,7 @@ test("CLI agents install runs offline without Upstash credentials", async () => 
     const env = {
       ...process.env,
       HOME: home,
+      USERPROFILE: home,
       CTXBIN_STORE_URL: "",
       CTXBIN_STORE_TOKEN: "",
     };
@@ -206,7 +207,7 @@ test("CLI agents install runs offline without Upstash credentials", async () => 
   }
 });
 
-test("hardening: agents install rejects symlinks, remote-synced ctxbin without --force, and invalid --skills-dir combos", async () => {
+test("hardening: agents install rejects symlinks, transfers remote-synced ownership on --force, and validates --skills-dir", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-agents-harden-"));
   try {
     // --skills-dir requires single target and cannot combine with --local or --target all
@@ -236,6 +237,7 @@ test("hardening: agents install rejects symlinks, remote-synced ctxbin without -
     await fs.unlink(path.join(skillsRoot, "ctxbin"));
 
     // Remote-synced ctxbin skill tracked in .ctxbin-sync.json requires --force to replace
+    const sourceId = syncSourceId("https://example.upstash.io");
     const store = createMemoryStore({
       skill: {
         ctxbin: "---\nname: ctxbin\ndescription: Remote custom ctxbin\n---\n# Remote custom\n",
@@ -244,19 +246,38 @@ test("hardening: agents install rejects symlinks, remote-synced ctxbin without -
     await syncResources(store, {
       target: "claude",
       home,
-      sourceId: syncSourceId("https://example.upstash.io"),
+      sourceId,
     });
+    await fs.writeFile(path.join(skillsRoot, "ctxbin", "extra-stale.txt"), "stale\n", "utf8");
+
     await assert.rejects(
-      () => installBundledAgentSkill({ skillContent: "# Local bundled\n", home, target: "claude" }),
+      () => installBundledAgentSkill({ skillContent: "# Local bundled v1\n", home, target: "claude" }),
       (err) => err instanceof CtxbinError && err.code === "INVALID_INPUT"
     );
     const forced = await installBundledAgentSkill({
-      skillContent: "# Local bundled\n",
+      skillContent: "# Local bundled v1\n",
       home,
       target: "claude",
       force: true,
     });
     assert.equal(forced[0].action, "replace-unmanaged");
+    // Stale file from remote skillpack was cleaned and .ctxbin-sync.json no longer claims ctxbin
+    await assert.rejects(() => fs.stat(path.join(skillsRoot, "ctxbin", "extra-stale.txt")));
+    const syncManifest = JSON.parse(await fs.readFile(path.join(skillsRoot, ".ctxbin-sync.json"), "utf8"));
+    assert.equal(Object.hasOwn(syncManifest.items, "ctxbin"), false);
+
+    // Removing remote ctxbin + sync --prune MUST NOT delete the locally bundled ctxbin skill
+    await store.delete("skill", "ctxbin");
+    await syncResources(store, { target: "claude", home, sourceId, prune: true });
+    assert.equal(await fs.readFile(path.join(skillsRoot, "ctxbin", "SKILL.md"), "utf8"), "# Local bundled v1\n");
+
+    // Subsequent bundled upgrade succeeds cleanly without --force
+    const upgraded = await installBundledAgentSkill({
+      skillContent: "# Local bundled v2\n",
+      home,
+      target: "claude",
+    });
+    assert.equal(upgraded[0].action, "replace");
   } finally {
     await fs.rm(home, { recursive: true, force: true });
   }

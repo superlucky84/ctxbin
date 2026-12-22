@@ -8,7 +8,7 @@ Use a dedicated test store and disposable git/home directories before running ag
   Pass: default list shows only `proj-a` branches with descriptions and status; `--all` shows both projects; `--status done` shows only completed items; `--json` outputs valid JSON array.
 - [ ] **M-3 (`[auto]` warning on `done` & tip on `list`)**: Save a branch via hook (or `descSource: "auto"`), run `ctxbin branch list`, then run `ctxbin branch done` without `--desc`.
   Pass: `branch list` tags the entry with `[auto]` and prints the refinement tip; `branch done` marks `done` and emits a `CTXBIN_WARN` advising `--desc`.
-- [ ] **M-4 (Explicit manual cleanup)**: Run `ctxbin branch delete feat/demo` and `ctxbin branch delete proj-a/feat/2 --with-ctx`.
+- [ ] **M-4 (Explicit manual cleanup)**: Run `ctxbin branch delete <project>/feat/demo` and `ctxbin branch delete proj-a/feat/2 --with-ctx`.
   Pass: only the specified `branch` key (and matching `ctx` key when `--with-ctx` is passed) is deleted; unrelated keys remain intact.
 - [ ] **M-5 (`ctxbin agents install` without Upstash config)**: Unset `CTXBIN_STORE_URL`/`CTXBIN_STORE_TOKEN` and point `HOME` to a disposable folder with `.claude` and `.gemini/config`. Run `ctxbin agents install --dry-run` then `ctxbin agents install`.
   Pass: detects Claude and Antigravity only, skips Codex, previews then installs `SKILL.md` into both roots with `.ctxbin-bundled.json` and zero network calls.

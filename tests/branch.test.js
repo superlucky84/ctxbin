@@ -8,6 +8,7 @@ const { execFileSync, spawn } = require("node:child_process");
 
 const {
   BRANCH_HASH,
+  createStore,
   setBranch,
   markBranchDone,
   loadBranch,
@@ -17,6 +18,8 @@ const {
   flushPendingBranches,
   formatBranchList,
   parseBranchRecord,
+  splitBranchKey,
+  validateBranchKey,
   CtxbinError,
 } = require("../dist/index.js");
 
@@ -40,8 +43,23 @@ function createMemoryStore(initial = {}) {
       }
       map.set(field, value);
     },
+    async setIfAbsent(hash, field, value) {
+      let map = hashes.get(hash);
+      if (!map) {
+        map = new Map();
+        hashes.set(hash, map);
+      }
+      if (map.has(field)) return false;
+      map.set(field, value);
+      return true;
+    },
     async delete(hash, field) {
       hashes.get(hash)?.delete(field);
+    },
+    async keys(hash) {
+      const map = hashes.get(hash);
+      if (!map) return [];
+      return [...map.keys()].sort();
     },
     async list(hash) {
       const map = hashes.get(hash);
@@ -70,12 +88,14 @@ function runCli(args, options = {}) {
 
 async function createMockUpstash() {
   const data = new Map();
+  const commands = [];
   const server = http.createServer((req, res) => {
     res.setHeader("Connection", "close");
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const [cmd, ...args] = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      commands.push([cmd, ...args]);
       let result = null;
       if (cmd === "HGET") {
         result = data.get(args[0])?.get(args[1]) ?? null;
@@ -84,8 +104,20 @@ async function createMockUpstash() {
         map.set(args[1], args[2]);
         data.set(args[0], map);
         result = 1;
+      } else if (cmd === "HSETNX") {
+        const map = data.get(args[0]) ?? new Map();
+        if (map.has(args[1])) {
+          result = 0;
+        } else {
+          map.set(args[1], args[2]);
+          data.set(args[0], map);
+          result = 1;
+        }
       } else if (cmd === "HDEL") {
         result = data.get(args[0])?.delete(args[1]) ? 1 : 0;
+      } else if (cmd === "HKEYS") {
+        const map = data.get(args[0]);
+        result = map ? [...map.keys()] : [];
       } else if (cmd === "HGETALL") {
         const map = data.get(args[0]);
         const flat = [];
@@ -104,6 +136,7 @@ async function createMockUpstash() {
   return {
     url: `http://127.0.0.1:${addr.port}`,
     data,
+    commands,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }
@@ -420,5 +453,113 @@ test("hardening: corrupt remote/pending JSON, detached HEAD, --no-flush pending 
     assert.match(detachedRes.stderr, /detached HEAD/);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up: scoped npm packages (@scope/pkg), HKEYS/HSETNX commands, best-effort ctx failure, doneAt preservation, and --project '' rejection", async () => {
+  // H-1: scoped npm package parsing and filtering
+  assert.deepEqual(splitBranchKey("@acme/web-app/feat/login"), {
+    project: "@acme/web-app",
+    branch: "feat/login",
+  });
+  assert.throws(() => validateBranchKey("@acme/web-app"), (err) => err instanceof CtxbinError && err.code === "INVALID_INPUT");
+
+  const mock = await createMockUpstash();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-scoped-"));
+  try {
+    const store = createStore(mock.url, "tok");
+    await setBranch(store, "@acme/web-app/feat/login", {
+      desc: "Add OAuth login",
+      by: "  claude \n ",
+      now: new Date("2026-12-22T01:00:00.000Z"),
+    });
+    await setBranch(store, "@acme/other/fix/nav", {
+      desc: "Nav fix",
+      now: new Date("2026-12-22T01:05:00.000Z"),
+    });
+
+    // H-2: listBranches uses HKEYS ctx (never HGETALL ctx) and filters scoped project accurately
+    mock.commands.length = 0;
+    const scopedList = await listBranches(store, { project: "@acme/web-app" });
+    assert.equal(scopedList.length, 1);
+    assert.equal(scopedList[0].key, "@acme/web-app/feat/login");
+    assert.equal(scopedList[0].project, "@acme/web-app");
+    assert.equal(scopedList[0].branch, "feat/login");
+    assert.equal(scopedList[0].record.by, "claude");
+    assert.ok(mock.commands.some(([cmd, hash]) => cmd === "HKEYS" && hash === "ctx"));
+    assert.ok(!mock.commands.some(([cmd, hash]) => cmd === "HGETALL" && hash === "ctx"));
+
+    // M-1: flushPendingBranches uses atomic HSETNX
+    await writePendingBranch(tmp, "@acme/web-app/feat/login", {
+      version: 1,
+      status: "active",
+      desc: "stale hook draft",
+      descSource: "auto",
+      createdAt: "2026-12-22T00:00:00.000Z",
+      updatedAt: "2026-12-22T00:00:00.000Z",
+      by: "git-hook",
+    });
+    mock.commands.length = 0;
+    const flushed = await flushPendingBranches(store, tmp);
+    assert.equal(flushed[0].action, "skipped-existing");
+    assert.ok(mock.commands.some(([cmd, hash]) => cmd === "HSETNX" && hash === "branch"));
+
+    // L-2: markBranchDone preserves existing doneAt on refinement and handles whitespace --by
+    const d1 = new Date("2026-12-22T02:00:00.000Z");
+    const d2 = new Date("2026-12-22T03:00:00.000Z");
+    const firstDone = await markBranchDone(store, "@acme/web-app/feat/login", { now: d1 });
+    assert.equal(firstDone.record.doneAt, d1.toISOString());
+    const refinedDone = await markBranchDone(store, "@acme/web-app/feat/login", {
+      desc: "OAuth login finalized",
+      by: "   ",
+      now: d2,
+    });
+    assert.equal(refinedDone.record.doneAt, d1.toISOString());
+    assert.equal(refinedDone.record.descSource, "manual");
+
+    // H-2: best-effort ctx check warns without failing branch list
+    const warnings = [];
+    const flakyStore = {
+      ...store,
+      async keys() {
+        throw new Error("ctx HKEYS failed");
+      },
+    };
+    const degraded = await listBranches(flakyStore, {
+      project: "@acme/web-app",
+      onWarning: (m) => warnings.push(m),
+    });
+    assert.equal(degraded.length, 1);
+    assert.equal(degraded[0].hasCtx, false);
+    assert.ok(warnings.some((w) => w.includes("unable to check ctx presence")));
+
+    // M-5: empty --project "" rejected before config
+    const emptyProj = await runCli(["branch", "list", "--project", ""], {
+      env: { ...process.env, HOME: tmp, USERPROFILE: tmp, CTXBIN_STORE_URL: "", CTXBIN_STORE_TOKEN: "" },
+    });
+    assert.equal(emptyProj.status, 1);
+    assert.match(emptyProj.stderr, /--project must not be empty/);
+  } finally {
+    await mock.close();
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("review follow-up (M-6): createStore honors custom timeoutMs against stalled server", async () => {
+  const sockets = new Set();
+  const stalled = http.createServer((req) => {
+    sockets.add(req.socket);
+    // Intentionally never respond
+  });
+  await new Promise((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+  try {
+    const store = createStore(`http://127.0.0.1:${stalled.address().port}`, "tok", { timeoutMs: 60 });
+    await assert.rejects(
+      () => store.get("branch", "proj/feat"),
+      (err) => err instanceof CtxbinError && err.code === "NETWORK" && /timed out after 60ms/.test(err.message)
+    );
+  } finally {
+    for (const s of sockets) s.destroy();
+    await new Promise((resolve) => stalled.close(resolve));
   }
 });

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Store } from "./store";
 import { fail } from "./errors";
 import { runGitOptional } from "./git";
@@ -55,18 +55,43 @@ export function isBranchDescSource(value: unknown): value is BranchDescSource {
   return value === "auto" || value === "manual" || value === "agent";
 }
 
+export function normalizeActor(raw?: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const cleaned = raw.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+  return cleaned || undefined;
+}
+
 export function normalizeBranchDesc(raw: string, options?: { truncateTo?: number }): string {
   const collapsed = raw.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
   if (!collapsed) {
     return fail("INVALID_INPUT", "branch description (--desc) must not be empty");
   }
-  if (options?.truncateTo && collapsed.length > options.truncateTo) {
-    return collapsed.slice(0, Math.max(1, options.truncateTo - 3)).trimEnd() + "...";
+  const chars = Array.from(collapsed);
+  if (options?.truncateTo && chars.length > options.truncateTo) {
+    return chars.slice(0, Math.max(1, options.truncateTo - 3)).join("").trimEnd() + "...";
   }
-  if (collapsed.length > MAX_BRANCH_DESC_LENGTH) {
+  if (chars.length > MAX_BRANCH_DESC_LENGTH) {
     return fail("INVALID_INPUT", `branch description must be at most ${MAX_BRANCH_DESC_LENGTH} characters`);
   }
   return collapsed;
+}
+
+function findProjectSeparatorIndex(key: string): number {
+  const firstSlash = key.indexOf("/");
+  if (firstSlash <= 0 || firstSlash === key.length - 1) {
+    return -1;
+  }
+  if (key.startsWith("@")) {
+    // Scoped npm package names have the form "@scope/pkg/<branch>".
+    const scope = key.slice(1, firstSlash);
+    if (!scope) return -1;
+    const secondSlash = key.indexOf("/", firstSlash + 1);
+    if (secondSlash <= firstSlash + 1 || secondSlash === key.length - 1) {
+      return -1;
+    }
+    return secondSlash;
+  }
+  return firstSlash;
 }
 
 export function validateBranchKey(key: string): string {
@@ -74,24 +99,24 @@ export function validateBranchKey(key: string): string {
   if (!trimmed || trimmed !== key) {
     return fail("INVALID_INPUT", "branch key must not be empty or have surrounding whitespace");
   }
-  const slashIdx = trimmed.indexOf("/");
-  if (slashIdx <= 0 || slashIdx === trimmed.length - 1) {
-    return fail("INVALID_INPUT", `branch key must use <project>/<branch> format: ${JSON.stringify(key)}`);
-  }
   if (/[\r\n\0]/.test(trimmed)) {
     return fail("INVALID_INPUT", "branch key contains invalid control characters");
+  }
+  const sepIdx = findProjectSeparatorIndex(trimmed);
+  if (sepIdx === -1) {
+    return fail("INVALID_INPUT", `branch key must use <project>/<branch> format: ${JSON.stringify(key)}`);
   }
   return trimmed;
 }
 
 export function splitBranchKey(key: string): { project: string; branch: string } {
-  const slashIdx = key.indexOf("/");
-  if (slashIdx <= 0 || slashIdx === key.length - 1) {
+  const sepIdx = findProjectSeparatorIndex(key);
+  if (sepIdx === -1) {
     return { project: "", branch: key };
   }
   return {
-    project: key.slice(0, slashIdx),
-    branch: key.slice(slashIdx + 1),
+    project: key.slice(0, sepIdx),
+    branch: key.slice(sepIdx + 1),
   };
 }
 
@@ -141,7 +166,8 @@ export function parseBranchRecord(raw: string, key?: string): BranchRecord {
     updatedAt: obj.updatedAt,
   };
   if (obj.doneAt) record.doneAt = obj.doneAt;
-  if (obj.by) record.by = obj.by;
+  const cleanedBy = normalizeActor(obj.by as string | undefined);
+  if (cleanedBy) record.by = cleanedBy;
   return record;
 }
 
@@ -154,6 +180,17 @@ export function pendingFilePath(gitCommonDir: string, key: string): string {
   return path.join(pendingDirPath(gitCommonDir), `${hash}.json`);
 }
 
+async function atomicWriteFile(filePath: string, content: string, mode?: number): Promise<void> {
+  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, content, mode !== undefined ? { encoding: "utf8", mode } : "utf8");
+    await fs.rename(tmp, filePath);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
 export async function writePendingBranch(
   gitCommonDir: string,
   key: string,
@@ -164,15 +201,13 @@ export async function writePendingBranch(
   const dir = pendingDirPath(gitCommonDir);
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   const target = pendingFilePath(gitCommonDir, validKey);
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
   const payload: PendingBranchEntry = {
     version: 1,
     key: validKey,
     ...(branch ? { branch } : {}),
     record,
   };
-  await fs.writeFile(tmp, JSON.stringify(payload, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
-  await fs.rename(tmp, target);
+  await atomicWriteFile(target, JSON.stringify(payload, null, 2) + "\n", 0o600);
   return target;
 }
 
@@ -187,10 +222,11 @@ export async function readPendingBranch(
     if (!parsed || typeof parsed !== "object" || parsed.version !== 1 || typeof parsed.key !== "string") {
       return null;
     }
-    const record = parseBranchRecord(JSON.stringify(parsed.record), parsed.key);
+    const validKey = validateBranchKey(parsed.key);
+    const record = parseBranchRecord(JSON.stringify(parsed.record), validKey);
     return {
       version: 1,
-      key: parsed.key,
+      key: validKey,
       ...(typeof parsed.branch === "string" ? { branch: parsed.branch } : {}),
       record,
     };
@@ -259,15 +295,21 @@ export async function flushPendingBranches(
   const results: FlushResult[] = [];
 
   for (const { file, entry } of items) {
-    const existing = await store.get(BRANCH_HASH, entry.key);
-    let action: FlushResult["action"];
-    if (existing === null) {
-      await store.set(BRANCH_HASH, entry.key, serializeBranchRecord(entry.record));
-      action = "created";
+    const serialized = serializeBranchRecord(entry.record);
+    let created: boolean;
+    if (store.setIfAbsent) {
+      // Atomic Redis HSETNX: never overwrites an existing richer remote branch record.
+      created = await store.setIfAbsent(BRANCH_HASH, entry.key, serialized);
     } else {
-      // Create-if-absent: never overwrite an existing richer remote branch record.
-      action = "skipped-existing";
+      const existing = await store.get(BRANCH_HASH, entry.key);
+      if (existing === null) {
+        await store.set(BRANCH_HASH, entry.key, serialized);
+        created = true;
+      } else {
+        created = false;
+      }
     }
+    const action: FlushResult["action"] = created ? "created" : "skipped-existing";
 
     try {
       await fs.unlink(file);
@@ -295,6 +337,12 @@ export interface SetBranchOptions {
   now?: Date;
 }
 
+function inferDescSource(actor?: string): BranchDescSource {
+  if (!actor) return "manual";
+  if (actor === "git-hook") return "auto";
+  return "agent";
+}
+
 export async function setBranch(
   store: Store,
   key: string,
@@ -317,9 +365,9 @@ export async function setBranch(
     }
   }
 
+  const cleanedBy = normalizeActor(opts.by);
   const status: BranchStatus = opts.status ?? existing?.status ?? "active";
-  const descSource: BranchDescSource =
-    opts.descSource ?? (opts.by === "git-hook" ? "auto" : opts.by ? "agent" : "manual");
+  const descSource: BranchDescSource = opts.descSource ?? inferDescSource(cleanedBy);
 
   const record: BranchRecord = {
     version: 1,
@@ -333,7 +381,7 @@ export async function setBranch(
   if (status === "done") {
     record.doneAt = existing?.status === "done" && existing.doneAt ? existing.doneAt : nowIso;
   }
-  const actor = opts.by ?? existing?.by;
+  const actor = cleanedBy ?? existing?.by;
   if (actor) {
     record.by = actor;
   }
@@ -360,6 +408,7 @@ export async function markBranchDone(
 ): Promise<{ record: BranchRecord; warnedAutoDesc: boolean }> {
   const validKey = validateBranchKey(key);
   const nowIso = (opts.now ?? new Date()).toISOString();
+  const cleanedBy = normalizeActor(opts.by);
 
   const rawExisting = await store.get(BRANCH_HASH, validKey);
   let existing: BranchRecord | null = null;
@@ -386,7 +435,7 @@ export async function markBranchDone(
 
   if (suppliedDesc !== undefined) {
     desc = suppliedDesc;
-    descSource = opts.by ? "agent" : "manual";
+    descSource = inferDescSource(cleanedBy);
   } else {
     desc = existing!.desc;
     descSource = existing!.descSource;
@@ -405,10 +454,10 @@ export async function markBranchDone(
     descSource,
     createdAt: existing?.createdAt ?? nowIso,
     updatedAt: nowIso,
-    doneAt: nowIso,
+    doneAt: existing?.status === "done" && existing.doneAt ? existing.doneAt : nowIso,
   };
 
-  const actor = opts.by ?? existing?.by;
+  const actor = cleanedBy ?? existing?.by;
   if (actor) {
     record.by = actor;
   }
@@ -450,6 +499,23 @@ export interface ListBranchesOptions {
   onWarning?: (message: string) => void;
 }
 
+async function fetchCtxKeysBestEffort(
+  store: Store,
+  onWarning?: (message: string) => void
+): Promise<Set<string>> {
+  try {
+    if (store.keys) {
+      return new Set(await store.keys("ctx"));
+    }
+    const entries = await store.list("ctx");
+    return new Set(entries.map((entry) => entry.field));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    onWarning?.(`unable to check ctx presence for branch list: ${msg}`);
+    return new Set();
+  }
+}
+
 export async function listBranches(
   store: Store,
   opts: ListBranchesOptions = {}
@@ -465,12 +531,11 @@ export async function listBranches(
     });
   }
 
-  const [branchEntries, ctxEntries] = await Promise.all([
+  const [branchEntries, ctxKeys] = await Promise.all([
     store.list(BRANCH_HASH),
-    store.list("ctx"),
+    fetchCtxKeysBestEffort(store, opts.onWarning),
   ]);
 
-  const ctxKeys = new Set(ctxEntries.map((entry) => entry.field));
   const itemsByKey = new Map<string, BranchListItem>();
 
   for (const { field, value } of branchEntries) {
@@ -518,8 +583,9 @@ export async function listBranches(
     if (a.record.status !== b.record.status) {
       return a.record.status === "active" ? -1 : 1;
     }
-    const timeCmp = b.record.updatedAt.localeCompare(a.record.updatedAt);
-    if (timeCmp !== 0) return timeCmp;
+    if (b.record.updatedAt !== a.record.updatedAt) {
+      return b.record.updatedAt < a.record.updatedAt ? -1 : 1;
+    }
     return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
   });
 

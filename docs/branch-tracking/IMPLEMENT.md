@@ -22,7 +22,7 @@ Files:
 Refs: RQ-1, RQ-2, RQ-3, RQ-4, RQ-5, RQ-8, RQ-10, DC-1, DC-2, DC-3, DC-4, DC-10, M-1, M-2, M-3, M-4
 
 - Entry: Phase 1 complete.
-- [x] Extend `src/git.ts` with helpers for git repo context (`getGitContext`, `getGitCommonDir`, `getProjectName`) without changing `inferCtxKey()` behavior.
+- [x] Extend `src/git.ts` with helpers for git repo context (`getGitContext`, `tryGetGitContext`, `inferBranchKey`, `getGitHooksDir`) without changing `inferCtxKey()` behavior.
 - [x] Implement `src/branch.ts`: record codec/validation, pending outbox read/write/remove/flush (create-if-absent), and `setBranch`, `markBranchDone`, `loadBranch`, `listBranches`, `deleteBranch`, `flushPendingBranches`.
 - [x] Wire `ctxbin branch set|done|load|list|delete|flush` into `src/cli.ts` with strict flag validation and export library APIs in `src/index.ts`.
 - [x] Add `tests/branch.test.js` covering CRUD, `done` no-auto-delete + `[auto]` warning, `list` project scoping / `[auto]` tip / `[ctx]` badge / `--json`, `--with-ctx` delete, and create-if-absent pending flush.
@@ -121,21 +121,51 @@ Files:
 - `tests/hook.test.js` (modified)
 - `docs/branch-tracking/IMPLEMENT.md` (modified)
 
+## Phase 8 — Review Follow-up Hardening: done
+
+Refs: RQ-1, RQ-2, RQ-3, RQ-4, RQ-6, RQ-7, RQ-8, RQ-10, DC-1, DC-4, DC-5, DC-6, DC-9, DC-10, M-4
+
+- Entry: `doc-driven-reviewer-v1` code review completed against `af25f68` (4 High, 6 Medium, 4 Low findings).
+- [x] Fix H-1: support scoped npm package keys (`@scope/pkg/<branch>`) in `splitBranchKey` / `validateBranchKey` and `branch list`.
+- [x] Fix H-2: add `HKEYS` (`store.keys`) and fetch `ctx` existence best-effort in `listBranches` without downloading `ctx` bodies.
+- [x] Fix H-3 & H-4: verify `[ -x '<nodePath>' ]` + `node`/`ctxbin` fallback, detect `pnpm`/`yarn` `dlx` caches, and use callback replacer `() => normalizedBlock` for `$`-safe hook updates.
+- [x] Fix M-1: add atomic `HSETNX` (`store.setIfAbsent`) for `flushPendingBranches`.
+- [x] Fix M-2: clean `ctxbin/` directory and remove `ctxbin` from `.ctxbin-sync.json` when `agents install --force` takes over a remote-synced skill.
+- [x] Fix M-3, M-4, M-5, M-6: remove unused `--force` from `hook install` docs, make `installHooks`/`uninstallHooks` two-phase preflight, reject `--project ""`, isolate `USERPROFILE` in CLI tests, and add stalled-server `timeoutMs` test.
+- [x] Fix L-1..L-4: sync docs (`REQUIREMENTS.md`, `DESIGN.md`, `MANUAL_TEST_CHECKLIST.md`), preserve `doneAt`, sanitize `--by`, handle CRLF/0-byte/`safeChmod`/`core.quotePath=false`/`REVERT_HEAD`/tmp cleanup, use ASCII sort for `updatedAt`, and reuse `gitCtx` in `handleBranchCli`.
+- Baseline: `pnpm exec tsc --noEmit`, `pnpm test`, and `npm pack --dry-run` pass with 0 failures.
+- Exit: All High, Medium, and Low review items resolved and covered by automated regression tests.
+
+Files:
+- `src/store.ts` (modified)
+- `src/branch.ts` (modified)
+- `src/agents-install.ts` (modified)
+- `src/hook.ts` (modified)
+- `src/cli.ts` (modified)
+- `src/index.ts` (modified)
+- `tests/branch.test.js` (modified)
+- `tests/agents-install.test.js` (modified)
+- `tests/hook.test.js` (modified)
+- `docs/branch-tracking/REQUIREMENTS.md` (modified)
+- `docs/branch-tracking/DESIGN.md` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+- `docs/branch-tracking/MANUAL_TEST_CHECKLIST.md` (modified)
+
 ## Handoff
 
-- Done: Phases 1–7 complete on `feat/branch-tracking-and-agents-install` — canonical doc-driven docs in `docs/branch-tracking/`, dedicated `branch` namespace & CLI (`src/branch.ts`), local bundled skill installer (`src/agents-install.ts`), first-commit & pre-push git hook + sandbox pending outbox (`src/hook.ts`), updated bundled `skills/ctxbin/SKILL.md` and `README.md`, and 15 new unit/hardening/E2E tests.
-- Next: Review changes (optional `doc-driven-reviewer-v1` check), open/merge PR into `main`, and verify live Upstash/client manual checks in `MANUAL_TEST_CHECKLIST.md` (`M-1`..`M-10`) before cutting a release.
+- Done: Phases 1–8 complete on `feat/branch-tracking-and-agents-install` (including all `doc-driven-reviewer-v1` High/Medium/Low fixes and regression tests).
+- Next: Open/merge PR into `main`, and verify live Upstash/client manual checks in `MANUAL_TEST_CHECKLIST.md` (`M-1`..`M-10`) before cutting a release.
 - Blockers: none.
-- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`).
+- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`), initial implementation commit `af25f68`.
 
 ## Validation record — 2026-12-22
 
 Environment: Linux (Ubuntu 24.04), Node `v22`, pnpm.
 
 - `pnpm exec tsc --noEmit`: passed (0 errors).
-- `pnpm test`: 119 cases, 117 passed, 0 failed, 2 existing environment skips.
-  - `tests/branch.test.js`: 6 cases (CRUD, separate `branch` hash, no auto-delete on `done`, `[auto]` warning & refinement, project scoping, `[ctx]`/`[pending]` badges, create-if-absent pending flush, corrupt remote/pending resilience, detached HEAD guard, CLI mock Upstash E2E).
-  - `tests/agents-install.test.js`: 4 cases (home auto-detection, `--dry-run`, upgrade vs user-edit/sync-managed collision guard, `--local` shared `.agents/skills` deduplication, `sync --prune` coexistence, symlink refusal, offline CLI execution).
-  - `tests/hook.test.js`: 5 cases (install/uninstall idempotency, existing hook + custom `core.hooksPath` preservation, protected/rebase/second-commit skips, `wip` file-hint enrichment, `branch.<name>.description` priority, real `git commit` offline hook trigger, full CLI E2E flow).
+- `pnpm test`: 122 cases, 120 passed, 0 failed, 2 existing environment skips.
+  - `tests/branch.test.js`: 8 cases (CRUD, separate `branch` hash, no auto-delete on `done`, `[auto]` warning & refinement, project scoping including `@scope/pkg`, `HKEYS`/`HSETNX` verification, best-effort `ctx` degradation, `doneAt` preservation & `--by` sanitization, `--project ""` rejection, stalled-server `timeoutMs`, corrupt remote/pending resilience, detached HEAD guard, CLI mock Upstash E2E).
+  - `tests/agents-install.test.js`: 4 cases (home auto-detection, `--dry-run`, upgrade vs user-edit/sync-managed collision guard, `--force` ownership transfer cleaning `.ctxbin-sync.json` & surviving `sync --prune`, `--local` shared `.agents/skills` deduplication, symlink refusal, offline CLI execution).
+  - `tests/hook.test.js`: 6 cases (install/uninstall idempotency, existing hook + custom `core.hooksPath` preservation, two-phase preflight atomicity, `[ -x node ]` & `dlx` detection, `$`-path callback update, CRLF/0-byte hooks, non-ASCII filenames via `core.quotePath=false`, protected/rebase/second-commit skips, `wip` file-hint enrichment, `branch.<name>.description` priority, real `git commit` offline hook trigger, full CLI E2E flow).
 - `npm pack --dry-run`: passed with the expected 11 package files (`ctxbin-1.6.0.tgz`).
 - No real Upstash data, real user `~/.claude`/`~/.codex`/`~/.gemini` folders, npm release, or `main` branch was modified.

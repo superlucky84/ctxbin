@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { fail } from "./errors";
 import { isSyncTarget, SYNC_TARGETS, type SyncTarget } from "./install-format";
 import { canonicalDirectory } from "./sync-files";
@@ -59,6 +59,17 @@ async function statOrNull(filePath: string) {
 
 function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
+}
+
+async function atomicWriteUtf8(filePath: string, content: string): Promise<void> {
+  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, content, "utf8");
+    await fs.rename(tmp, filePath);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 export async function detectInstalledClients(home: string = os.homedir()): Promise<SyncTarget[]> {
@@ -122,6 +133,27 @@ async function isTrackedByRemoteSync(rootDir: string, skillName: string): Promis
   }
 }
 
+async function removeFromRemoteSyncManifest(rootDir: string, skillName: string): Promise<void> {
+  const syncManifestPath = path.join(rootDir, SYNC_MANIFEST);
+  const stat = await statOrNull(syncManifestPath);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) return;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(await fs.readFile(syncManifestPath, "utf8")) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== "object" || !parsed.items || typeof parsed.items !== "object" || Array.isArray(parsed.items)) {
+    return;
+  }
+  const items = parsed.items as Record<string, unknown>;
+  if (!Object.hasOwn(items, skillName)) return;
+  delete items[skillName];
+  const sortedItems = Object.fromEntries(Object.entries(items).sort(([a], [b]) => a.localeCompare(b)));
+  const updated = { ...parsed, items: sortedItems };
+  await atomicWriteUtf8(syncManifestPath, JSON.stringify(updated, null, 2) + "\n");
+}
+
 export async function installBundledAgentSkill(
   opts: AgentsInstallOptions
 ): Promise<AgentsInstallAction[]> {
@@ -175,6 +207,7 @@ export async function installBundledAgentSkill(
     skillDir: string;
     skillFile: string;
     action: AgentsInstallAction["action"];
+    remoteSynced: boolean;
     manifest: BundledManifestData;
   }> = [];
 
@@ -210,7 +243,7 @@ export async function installBundledAgentSkill(
       } else {
         const currentContent = await fs.readFile(skillFile, "utf8");
         const currentHash = sha256Hex(currentContent);
-        if (currentHash === desiredHash) {
+        if (currentHash === desiredHash && !remoteSynced) {
           action = "unchanged";
         } else if (!remoteSynced && manifest.items[BUNDLED_SKILL_NAME]?.sha256 === currentHash) {
           action = "replace";
@@ -220,7 +253,7 @@ export async function installBundledAgentSkill(
       }
     }
 
-    plans.push({ target, rootDir, skillDir, skillFile, action, manifest });
+    plans.push({ target, rootDir, skillDir, skillFile, action, remoteSynced, manifest });
   }
 
   const actions: AgentsInstallAction[] = plans.map((p) => ({
@@ -246,19 +279,21 @@ export async function installBundledAgentSkill(
   const nowIso = new Date().toISOString();
   for (const plan of plans) {
     if (plan.action === "unchanged") continue;
+    if (plan.remoteSynced) {
+      // Cleanly take over ownership from remote sync so sync --prune won't delete the bundled skill
+      // and leftover supporting files from a remote skillpack don't linger.
+      await fs.rm(plan.skillDir, { recursive: true, force: true });
+      await removeFromRemoteSyncManifest(plan.rootDir, BUNDLED_SKILL_NAME);
+    }
     await fs.mkdir(plan.skillDir, { recursive: true });
-    const tmpSkill = `${plan.skillFile}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmpSkill, opts.skillContent, "utf8");
-    await fs.rename(tmpSkill, plan.skillFile);
+    await atomicWriteUtf8(plan.skillFile, opts.skillContent);
 
     plan.manifest.items[BUNDLED_SKILL_NAME] = {
       sha256: desiredHash,
       installedAt: nowIso,
     };
     const manifestPath = path.join(plan.rootDir, BUNDLED_MANIFEST);
-    const tmpManifest = `${manifestPath}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmpManifest, JSON.stringify(plan.manifest, null, 2) + "\n", "utf8");
-    await fs.rename(tmpManifest, manifestPath);
+    await atomicWriteUtf8(manifestPath, JSON.stringify(plan.manifest, null, 2) + "\n");
   }
 
   return actions;

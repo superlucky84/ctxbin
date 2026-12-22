@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { formatError, fail } from "./errors";
 import { loadConfig, writeConfig } from "./config";
 import { createStore } from "./store";
-import { inferCtxKey, inferBranchKey, tryGetGitContext } from "./git";
+import { inferCtxKey, tryGetGitContext } from "./git";
 import { extractSkillpackToDir } from "./skillpack";
 import { loadSkillrefToDir } from "./skillref";
 import { detectSkillValueType } from "./value";
@@ -26,6 +26,8 @@ import {
   formatBranchList,
   formatBranchDetail,
   isBranchStatus,
+  normalizeBranchDesc,
+  validateBranchKey,
   type BranchStatus,
 } from "./branch";
 import { installBundledAgentSkill, type AgentsInstallOptions } from "./agents-install";
@@ -559,19 +561,34 @@ async function handleBranchCli(
     return fail("INVALID_INPUT", "branch set requires --desc <summary>");
   }
 
+  if (typeof values.desc === "string") {
+    normalizeBranchDesc(values.desc);
+  }
+
   if (values.status !== undefined && !isBranchStatus(values.status)) {
     return fail("INVALID_INPUT", `invalid --status value: ${String(values.status)}; expected active or done`);
+  }
+
+  if (values.project !== undefined) {
+    if (typeof values.project !== "string" || !values.project.trim()) {
+      return fail("INVALID_INPUT", "--project must not be empty");
+    }
   }
 
   if (command === "list" && values.all && values.project !== undefined) {
     return fail("INVALID_INPUT", "--all cannot be combined with --project");
   }
 
+  if (keyArg !== undefined) {
+    validateBranchKey(keyArg);
+  }
+
   const warn = (message: string) => {
     process.stderr.write(`CTXBIN_WARN: ${message.replace(/[\r\n]+/g, " ")}\n`);
   };
 
-  const gitCtx = await tryGetGitContext(undefined, { quiet: true });
+  const quietGit = Boolean(keyArg || command === "list" || command === "flush");
+  const gitCtx = await tryGetGitContext(undefined, { quiet: quietGit });
 
   if (command === "flush") {
     if (!gitCtx) {
@@ -592,8 +609,9 @@ async function handleBranchCli(
   if (command === "list") {
     const config = await loadConfig();
     const store = createStore(config.url, config.token);
-    const all = Boolean(values.all) || (!values.project && !gitCtx);
-    const project = typeof values.project === "string" ? values.project : gitCtx?.project;
+    const explicitProject = typeof values.project === "string" ? values.project.trim() : undefined;
+    const all = Boolean(values.all) || (!explicitProject && !gitCtx);
+    const project = explicitProject ?? gitCtx?.project;
     const items = await listBranches(store, {
       all,
       project,
@@ -611,7 +629,18 @@ async function handleBranchCli(
     return;
   }
 
-  const key = keyArg ?? (await inferBranchKey());
+  let key: string;
+  if (keyArg) {
+    key = validateBranchKey(keyArg);
+  } else {
+    if (!gitCtx) {
+      return fail("NOT_IN_GIT", "not inside a git repository");
+    }
+    if (gitCtx.detached) {
+      return fail("INVALID_INPUT", "cannot infer branch key on detached HEAD; pass an explicit <project>/<branch> key");
+    }
+    key = `${gitCtx.project}/${gitCtx.branch}`;
+  }
   const config = await loadConfig();
   const store = createStore(config.url, config.token);
 
