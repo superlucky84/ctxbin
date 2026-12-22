@@ -22,7 +22,6 @@ import {
   loadBranch,
   listBranches,
   deleteBranch,
-  flushPendingBranches,
   formatBranchList,
   formatBranchDetail,
   isBranchStatus,
@@ -36,7 +35,6 @@ import {
   resolveBundledExtensions,
   type AgentsInstallOptions,
 } from "./agents-install";
-import { installHooks, uninstallHooks, runPostCommitHook, runPrePushHook } from "./hook";
 
 type CliOptions = {
   append: boolean;
@@ -82,7 +80,6 @@ async function main(): Promise<void> {
         all: { type: "boolean" },
         project: { type: "string" },
         json: { type: "boolean" },
-        "no-flush": { type: "boolean" },
         "with-ctx": { type: "boolean" },
         local: { type: "boolean" },
         ext: { type: "string", multiple: true },
@@ -103,16 +100,11 @@ async function main(): Promise<void> {
   }
 
   const syncFlags = ["target", "dry-run", "prune", "force", "skills-dir", "agents-dir", "skill", "agent"];
-  const branchOnlyFlags = ["desc", "status", "all", "project", "json", "no-flush", "with-ctx"];
+  const branchOnlyFlags = ["desc", "status", "all", "project", "json", "with-ctx"];
   const agentsOnlyFlags = ["local", "ext"];
 
   if (resource === "agents") {
     await handleAgentsCli(command, keyArg, extra, values);
-    return;
-  }
-
-  if (resource === "hook") {
-    await handleHookCli(command, keyArg, extra, values);
     return;
   }
 
@@ -534,7 +526,7 @@ async function handleBranchCli(
   values: Record<string, unknown>
 ): Promise<void> {
   if (!command) {
-    return fail("INVALID_INPUT", "missing branch command (expected set, done, load, list, delete, or flush)");
+    return fail("INVALID_INPUT", "missing branch command (expected set, done, load, list, or delete)");
   }
   if (extra.length > 0) {
     return fail("INVALID_INPUT", "too many positional arguments");
@@ -544,9 +536,8 @@ async function handleBranchCli(
     set: ["desc", "status", "by"],
     done: ["desc", "by"],
     load: ["json"],
-    list: ["all", "project", "status", "json", "no-flush"],
+    list: ["all", "project", "status", "json"],
     delete: ["with-ctx"],
-    flush: [],
   };
 
   if (!Object.hasOwn(allowedByCmd, command)) {
@@ -559,8 +550,8 @@ async function handleBranchCli(
     return fail("INVALID_INPUT", `branch ${command} does not accept --${unexpected[0]}`);
   }
 
-  if ((command === "list" || command === "flush") && keyArg) {
-    return fail("INVALID_INPUT", `branch ${command} does not accept a key`);
+  if (command === "list" && keyArg) {
+    return fail("INVALID_INPUT", "branch list does not accept a key");
   }
 
   if (command === "set" && typeof values.desc !== "string") {
@@ -593,24 +584,8 @@ async function handleBranchCli(
     process.stderr.write(`CTXBIN_WARN: ${message.replace(/[\r\n]+/g, " ")}\n`);
   };
 
-  const quietGit = Boolean(keyArg || command === "list" || command === "flush");
+  const quietGit = Boolean(keyArg || command === "list");
   const gitCtx = await tryGetGitContext(undefined, { quiet: quietGit });
-
-  if (command === "flush") {
-    if (!gitCtx) {
-      return fail("NOT_IN_GIT", "not inside a git repository");
-    }
-    const config = await loadConfig();
-    const store = createStore(config.url, config.token);
-    const results = await flushPendingBranches(store, gitCtx.gitCommonDir, {
-      cwd: gitCtx.root,
-      onWarning: warn,
-    });
-    for (const item of results) {
-      process.stdout.write(`${item.action}\t${item.key}\n`);
-    }
-    return;
-  }
 
   if (command === "list") {
     const config = await loadConfig();
@@ -622,9 +597,6 @@ async function handleBranchCli(
       all,
       project,
       status: values.status as BranchStatus | undefined,
-      gitCommonDir: gitCtx?.gitCommonDir,
-      noFlush: Boolean(values["no-flush"]),
-      cwd: gitCtx?.root,
       onWarning: warn,
     });
     if (values.json) {
@@ -656,7 +628,6 @@ async function handleBranchCli(
         desc: values.desc as string,
         status: values.status as BranchStatus | undefined,
         by: values.by as string | undefined,
-        gitCommonDir: gitCtx?.gitCommonDir,
       });
       emitOk("branch", "saved", key);
       return;
@@ -665,14 +636,12 @@ async function handleBranchCli(
       await markBranchDone(store, key, {
         desc: values.desc as string | undefined,
         by: values.by as string | undefined,
-        gitCommonDir: gitCtx?.gitCommonDir,
-        onWarning: warn,
       });
       emitOk("branch", "saved", key);
       return;
     }
     case "load": {
-      const item = await loadBranch(store, key, { gitCommonDir: gitCtx?.gitCommonDir });
+      const item = await loadBranch(store, key);
       if (values.json) {
         process.stdout.write(JSON.stringify(item, null, 2) + "\n");
       } else {
@@ -683,7 +652,6 @@ async function handleBranchCli(
     case "delete": {
       await deleteBranch(store, key, {
         withCtx: Boolean(values["with-ctx"]),
-        gitCommonDir: gitCtx?.gitCommonDir,
       });
       emitOk("branch", "deleted", key);
       return;
@@ -739,67 +707,6 @@ async function handleAgentsCli(
     const prefix = values["dry-run"] ? "dry-run\t" : "";
     process.stdout.write(`${prefix}${action.action}\t${action.target}\t${action.resource}\t${action.name}\t${action.path}\n`);
   }
-}
-
-async function handleHookCli(
-  command: string | undefined,
-  hookArg: string | undefined,
-  extra: string[],
-  values: Record<string, unknown>
-): Promise<void> {
-  if (!command) {
-    return fail("INVALID_INPUT", "missing hook command (expected install, uninstall, or run)");
-  }
-  if (extra.length > 0) {
-    return fail("INVALID_INPUT", "too many positional arguments");
-  }
-
-  if (command === "install" || command === "uninstall") {
-    if (hookArg) {
-      return fail("INVALID_INPUT", `hook ${command} does not accept extra positional arguments`);
-    }
-    const allowed = ["dry-run"];
-    const unexpected = Object.keys(values).filter((flag) => !allowed.includes(flag));
-    if (unexpected.length) {
-      return fail("INVALID_INPUT", `hook ${command} does not accept --${unexpected[0]}`);
-    }
-    const dryRun = Boolean(values["dry-run"]);
-    const actions =
-      command === "install"
-        ? await installHooks({ dryRun, cliPath: path.resolve(__dirname, "cli.js") })
-        : await uninstallHooks({ dryRun });
-    for (const action of actions) {
-      const prefix = dryRun ? "dry-run\t" : "";
-      process.stdout.write(`${prefix}${action.action}\t${action.hook}\t${action.path}\n`);
-    }
-    return;
-  }
-
-  if (command === "run") {
-    const unexpected = Object.keys(values);
-    if (unexpected.length) {
-      return fail("INVALID_INPUT", `hook run does not accept --${unexpected[0]}`);
-    }
-    if (hookArg === "post-commit") {
-      try {
-        await runPostCommitHook();
-      } catch {
-        // Never block git commit.
-      }
-      return;
-    }
-    if (hookArg === "pre-push") {
-      try {
-        await runPrePushHook();
-      } catch {
-        // Never block git push.
-      }
-      return;
-    }
-    return fail("INVALID_INPUT", `unknown hook name: ${hookArg ?? "(missing)"} (expected post-commit or pre-push)`);
-  }
-
-  return fail("INVALID_INPUT", `unknown hook command: ${command} (expected install, uninstall, or run)`);
 }
 
 main().catch((err) => {

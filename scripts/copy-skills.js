@@ -11,8 +11,8 @@ const BUNDLED_SKILLS = [
   {
     name: "ctxbin-branch",
     description:
-      "Optional ctxbin extension for tracking active and completed working branches with one-line summaries (ctxbin branch) and optional per-repo Git hooks (ctxbin hook).",
-    shortDescription: "Optional ctxbin branch tracking and Git hook workflow",
+      "Optional ctxbin extension for tracking active and completed working branches with one-line summaries (ctxbin branch).",
+    shortDescription: "Optional ctxbin branch tracking workflow",
   },
 ];
 

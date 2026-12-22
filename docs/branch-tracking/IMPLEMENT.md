@@ -202,21 +202,49 @@ Files:
 - `docs/branch-tracking/IMPLEMENT.md` (modified)
 - `docs/branch-tracking/MANUAL_TEST_CHECKLIST.md` (modified)
 
+## Phase 11 — Hook-Free Minimal Scope Refactor: done
+
+Refs: RQ-1, RQ-2, RQ-3, RQ-4, RQ-6, RQ-9, RQ-10, DC-1, DC-2, DC-6, DC-7, DC-8, DC-10, DC-11, DC-12, M-1, M-2, M-3, M-4, M-5, M-6, M-9, M-10
+
+- Entry: User decided to drop Git hooks, pending outbox, and untracked local branch scanning in favor of a pure, minimal, skill-driven workflow (`--ext branch`).
+- [x] Delete `src/hook.ts` and `tests/hook.test.js`; remove `hook`, `branch flush`, `--no-flush`, `.git/ctxbin-pending/` outbox, and `descSource: "auto"` from `src/branch.ts`, `src/git.ts`, `src/store.ts`, `src/cli.ts`, and `src/index.ts`.
+- [x] Keep `HKEYS ctx` best-effort check in `src/store.ts` and `src/branch.ts`, scoped `@scope/pkg/<branch>` parsing, and `--ext branch|all` bundled skill split.
+- [x] Update `skills/ctxbin/SKILL.md`, `skills/ctxbin-branch/SKILL.md`, `scripts/copy-skills.js`, `README.md`, `docs/branch-tracking/{REQUIREMENTS,DESIGN,MANUAL_TEST_CHECKLIST}.md` (`DC-12`), and `tests/branch.test.js`.
+- Baseline: `pnpm exec tsc --noEmit`, `pnpm test` (112 passed, 0 failed), and `npm pack --dry-run` (13 files) pass.
+- Exit: PR #9 delivers a minimal, deterministic, hook-free branch tracking extension and bundled skill installer.
+
+Files:
+- `src/hook.ts` (deleted)
+- `tests/hook.test.js` (deleted)
+- `src/branch.ts` (modified)
+- `src/git.ts` (modified)
+- `src/store.ts` (modified)
+- `src/cli.ts` (modified)
+- `src/index.ts` (modified)
+- `skills/ctxbin/SKILL.md` (modified)
+- `skills/ctxbin-branch/SKILL.md` (modified)
+- `scripts/copy-skills.js` (modified)
+- `README.md` (modified)
+- `tests/branch.test.js` (modified)
+- `docs/branch-tracking/REQUIREMENTS.md` (modified)
+- `docs/branch-tracking/DESIGN.md` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+- `docs/branch-tracking/MANUAL_TEST_CHECKLIST.md` (modified)
+
 ## Handoff
 
-- Done: Phases 1–10 complete on `feat/branch-tracking-and-agents-install` (PR #9), including core vs `--ext branch` skill split, all PR #9 review fixes, and full regression tests.
-- Next: Decide whether to also add optional `ctxbin hook install --global` / `uninstall --global`, or merge PR #9 as-is after final review.
+- Done: Phases 1–11 complete on `feat/branch-tracking-and-agents-install` (PR #9) — minimal hook-free `ctxbin branch` namespace + `ctxbin agents install [--ext branch|all]` with full tests and aligned docs.
+- Next: Review and merge PR #9 into `main`, then verify live Upstash/client manual checks (`M-1`..`M-6`, `M-9`, `M-10`) before cutting a release.
 - Blockers: none.
-- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`); prior feature commits `af25f68`, `75d55e4`, `9d5dd4f`.
+- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`); prior commits `af25f68`, `75d55e4`, `9d5dd4f`, `5276c66`.
 
 ## Validation record — 2026-12-22
 
 Environment: Linux (Ubuntu 24.04), Node `v22`, pnpm.
 
 - `pnpm exec tsc --noEmit`: passed (0 errors).
-- `pnpm test`: 126 cases, 124 passed, 0 failed, 2 existing environment skips.
-  - `tests/branch.test.js`: 9 cases.
-  - `tests/agents-install.test.js`: 5 cases (including default core-only install vs `--ext branch` / `--ext all`, `.ctxbin-bundled.json` multi-skill tracking, `sync --prune` preservation of both `ctxbin` and `ctxbin-branch`, unknown/foreign `--ext` rejection).
-  - `tests/hook.test.js`: 8 cases.
-- `npm pack --dry-run`: passed with 13 expected package files (including both `skills/ctxbin/SKILL.md`, `dist/skills/ctxbin/SKILL.md`, `skills/ctxbin-branch/SKILL.md`, and `dist/skills/ctxbin-branch/SKILL.md`).
+- `pnpm test`: 114 cases, 112 passed, 0 failed, 2 existing environment skips.
+  - `tests/branch.test.js`: 5 cases (CRUD, separate `branch` hash, no auto-delete on `done`, project scoping including `@scope/pkg`, `HKEYS ctx` best-effort check, `doneAt` preservation & `--by` sanitization, corrupt JSON skipping, untracked `done` guard, desc length bound, detached HEAD refusal, `--with-ctx` delete, `ctxbin help` check, CLI mock Upstash E2E).
+  - `tests/agents-install.test.js`: 5 cases (home auto-detection, `--dry-run`, default core-only install vs `--ext branch` / `--ext all`, upgrade & `--force` ownership transfer from `.ctxbin-sync.json`, `sync --prune` coexistence for both `ctxbin` and `ctxbin-branch`, `--local` deduplication, symlink refusal, offline CLI execution).
+- `npm pack --dry-run`: passed with 13 expected package files (`ctxbin-1.6.0.tgz`, 144.9 kB).
 - No real Upstash data, real user `~/.claude`/`~/.codex`/`~/.gemini` folders, npm release, or `main` branch was modified.

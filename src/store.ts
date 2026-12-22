@@ -4,7 +4,6 @@ import { STORE_REQUEST_TIMEOUT_MS } from "./constants";
 export interface Store {
   get(hash: string, field: string): Promise<string | null>;
   set(hash: string, field: string, value: string): Promise<void>;
-  setIfAbsent?(hash: string, field: string, value: string): Promise<boolean>;
   delete(hash: string, field: string): Promise<void>;
   list(hash: string): Promise<Array<{ field: string; value: string }>>;
   keys?(hash: string): Promise<string[]>;
@@ -15,18 +14,13 @@ interface UpstashResponse<T> {
   error?: string;
 }
 
-export interface CreateStoreOptions {
-  timeoutMs?: number;
-}
-
-export function createStore(url: string, token: string, options?: CreateStoreOptions): Store {
+export function createStore(url: string, token: string): Store {
   const baseUrl = url.replace(/\/$/, "");
-  const timeoutMs = options?.timeoutMs ?? STORE_REQUEST_TIMEOUT_MS;
 
   async function command<T>(cmd: string, ...args: string[]): Promise<T> {
     let res: Response;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const timeout = setTimeout(() => controller.abort(), STORE_REQUEST_TIMEOUT_MS);
     try {
       res = await fetch(baseUrl, {
         method: "POST",
@@ -39,7 +33,7 @@ export function createStore(url: string, token: string, options?: CreateStoreOpt
       });
     } catch (err) {
       if (controller.signal.aborted) {
-        return fail("NETWORK", `store request timed out after ${timeoutMs}ms`);
+        return fail("NETWORK", `store request timed out after ${STORE_REQUEST_TIMEOUT_MS}ms`);
       }
       return fail("NETWORK", `store request failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -75,10 +69,6 @@ export function createStore(url: string, token: string, options?: CreateStoreOpt
     },
     async set(hash, field, value) {
       await command<number>("HSET", hash, field, value);
-    },
-    async setIfAbsent(hash, field, value) {
-      const result = await command<number>("HSETNX", hash, field, value);
-      return result === 1;
     },
     async delete(hash, field) {
       await command<number>("HDEL", hash, field);

@@ -15,7 +15,7 @@ export type { SyncTarget } from "./install-format";
 export { backupResources, parseResourceBackup, readResourceBackup, restoreResources } from "./backup";
 export type { ResourceBackup, RestoreAction } from "./backup";
 export { createStore } from "./store";
-export type { Store, CreateStoreOptions } from "./store";
+export type { Store } from "./store";
 export {
   BRANCH_HASH,
   normalizeActor,
@@ -24,11 +24,6 @@ export {
   splitBranchKey,
   parseBranchRecord,
   serializeBranchRecord,
-  writePendingBranch,
-  readPendingBranch,
-  readPendingBranches,
-  removePendingBranch,
-  flushPendingBranches,
   setBranch,
   markBranchDone,
   loadBranch,
@@ -39,16 +34,13 @@ export {
 } from "./branch";
 export type {
   BranchStatus,
-  BranchDescSource,
   BranchRecord,
-  PendingBranchEntry,
   BranchListItem,
-  FlushResult,
   SetBranchOptions,
   MarkBranchDoneOptions,
   ListBranchesOptions,
 } from "./branch";
-export { getGitContext, tryGetGitContext, inferCtxKey, inferBranchKey, getGitHooksDir } from "./git";
+export { getGitContext, tryGetGitContext, inferCtxKey, inferBranchKey } from "./git";
 export type { GitContext } from "./git";
 export {
   BUNDLED_SKILL_NAME,
@@ -65,18 +57,3 @@ export type {
   AgentsInstallOptions,
   AgentsInstallAction,
 } from "./agents-install";
-export {
-  HOOK_BLOCK_START,
-  HOOK_BLOCK_END,
-  DEFAULT_PROTECTED_BRANCHES,
-  isEphemeralLauncherPath,
-  isSupportedShellShebang,
-  buildHookBlock,
-  installHooks,
-  uninstallHooks,
-  isGenericCommitSubject,
-  buildHookDraftDescription,
-  runPostCommitHook,
-  runPrePushHook,
-} from "./hook";
-export type { HookName, HookManageOptions, HookManageAction, PostCommitHookResult, RunHookOptions } from "./hook";

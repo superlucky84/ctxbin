@@ -445,7 +445,7 @@ npx ctxbin agents install --ext branch
 ```
 
 - Default `agents install` installs only the core `ctxbin` skill (context handoff, skills/agents, sync, backup/restore).
-- Pass `--ext branch` (or `--ext all`) to also install the optional `ctxbin-branch` extension skill for tracking active/completed branches (`ctxbin branch`) and optional per-repo Git hooks (`ctxbin hook`).
+- Pass `--ext branch` (or `--ext all`) to also install the optional `ctxbin-branch` extension skill for tracking active/completed branches (`ctxbin branch`).
 - When `--target` is omitted, `agents install` auto-detects installed clients in `$HOME` (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
 - Bundled installs are tracked in `.ctxbin-bundled.json` (separate from `.ctxbin-sync.json`), so `ctxbin sync --prune` never deletes them.
 

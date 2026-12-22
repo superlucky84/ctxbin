@@ -52,7 +52,7 @@ See the [sync command guide](https://superlucky84.github.io/ctxbin/#/commands/sy
 - Remote-to-local skill/agent installation for Claude Code, Codex, and Antigravity (`sync`)
 - Select individual remote skills/agents with repeatable `--skill` / `--agent` flags
 - Original-value skill/agent backup and remote recovery (`backup` / `restore`)
-- Optional branch tracking extension (`agents install --ext branch`, `branch set/done/list/delete`, and opt-in per-repo `hook install`)
+- Optional branch tracking extension (`agents install --ext branch` and `branch set/done/load/list/delete`)
 
 ## Companion Project: ctxloc
 - `ctxbin` is the remote-storage-oriented CLI.
@@ -362,16 +362,6 @@ npx ctxbin branch delete my-project/feat/scroll --with-ctx
 ```
 
 > `branch done` only marks a branch as completed — it never deletes git branches or `branch`/`ctx` keys automatically.
-
-### Optional per-repo Git hooks (`hook`)
-Only if you also want manual or sandboxed first commits to be recorded automatically in a specific repository (using a sandbox/offline-safe `.git/ctxbin-pending/` outbox):
-```bash
-npx ctxbin hook install --dry-run
-npx ctxbin hook install
-npx ctxbin hook uninstall
-```
-
-Hooks are never installed by `agents install`, preserve existing shell hooks and Husky v9 `.husky/` hooks, and refuse non-shell hooks or external/global `core.hooksPath`.
 
 See [branch tracking design](docs/branch-tracking/DESIGN.md) and
 [manual checks](docs/branch-tracking/MANUAL_TEST_CHECKLIST.md).
