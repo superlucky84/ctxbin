@@ -82,6 +82,16 @@ export const Home = mount(() => {
           The add-on tells agents how to format context (summary, next steps, decisions)
           and how to use <code>npx ctxbin ctx save/load</code> correctly.
         </p>
+
+        <h3 class="text-lg font-semibold mt-6 mb-2">Option 3: Global bundled skill (Claude Code, Codex, Antigravity)</h3>
+        <p>Install the bundled <code>ctxbin</code> skill once globally without Upstash credentials:</p>
+        <CodeBlock
+          language="bash"
+          code={`npx ctxbin agents install`}
+        />
+        <p class="text-sm text-gray-600 dark:text-gray-400">
+          See <span onClick={() => navigateTo('/commands/agents-install')} class="text-indigo-600 hover:underline cursor-pointer">agents install</span> for client targeting, <code>--local</code>, and optional <code>--ext branch</code> tracking.
+        </p>
       </div>
 
       <div class="mb-12">
@@ -176,7 +186,7 @@ npx ctxbin sync --target all`} />
         </p>
       </div>
       <p>Replacing an unmanaged matching local item requires --force. Preview labels it replace-unmanaged; identical managed entries are unchanged without rewrites.</p>
-      <p>Keep original stored skill/agent data in a local recovery file with <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">backup / restore</span>.</p>
+      <p>Keep original stored skill/agent data in a local recovery file with <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">backup / restore</span>, or track active and completed working branches optionally with <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch commands</span>.</p>
     </div>
   );
 });

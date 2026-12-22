@@ -61,9 +61,26 @@ HGET skill fp-pack
 HDEL skill fp-pack`}
       />
 
+      <h3>Branch (branch, 선택)</h3>
+      <CodeBlock
+        language="text"
+        code={`Redis Key (HASH): branch
+Field           : {project}/{branch}
+Value           : JSON 문자열 ({ version, status, desc, createdAt, updatedAt, doneAt?, by? })`}
+      />
+      <CodeBlock
+        language="bash"
+        code={`# Redis 동등 명령어
+HSET branch my-project/feat/login '{"version":1,"status":"active","desc":"...","createdAt":"...","updatedAt":"..."}'
+HGET branch my-project/feat/login
+HGETALL branch
+HDEL branch my-project/feat/login`}
+      />
+      <p><code>branch</code> 해시는 <code>ctx</code>와 완전히 분리됩니다. 브랜치 목록 조회 시에는 컨텍스트 본문을 내려받지 않고 <code>HKEYS ctx</code>로 연결 여부만 확인합니다. 자세한 내용은 <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch 명령어</span>에서 확인하세요.</p>
+
       <h2>로컬 설치 이력</h2>
       <p>Sync는 선택한 리소스 해시를 HGETALL로 읽고 이름으로 필터한 뒤 검증·다운로드합니다. 제외한 리소스 해시는 읽지 않습니다. Ctx에 접근하거나 별도 Redis 해시를 만들거나 원격에 쓰지 않습니다. 내려받은 정의로 도구에 맞는 로컬 형식을 생성합니다.</p>
-      <p>각 설치 폴더의 .ctxbin-sync.json에 항목 소유 저장소와 원격 주소의 해시를 기록합니다. --prune은 같은 저장소의 설치 이력에 있는 항목 중 원격에서 사라진 항목만 로컬에서 삭제합니다. 다른 저장소에서 같은 이름 항목을 설치하면 소유 저장소가 바뀌며, 다른 저장소 항목과 미관리 항목은 유지합니다. 이 파일은 ~/.ctxbin/config.json의 자격 증명과 별개입니다. 자세한 내용은 <span onClick={() => navigateTo('/commands/sync')} class="text-indigo-600 hover:underline cursor-pointer">sync 명령어</span>에서 확인하세요.</p>
+      <p>각 설치 폴더의 .ctxbin-sync.json에 항목 소유 저장소와 원격 주소의 해시를 기록합니다. --prune은 같은 저장소의 설치 이력에 있는 항목 중 원격에서 사라진 항목만 로컬에서 삭제합니다. 다른 저장소에서 같은 이름 항목을 설치하면 소유 저장소가 바뀌며, 다른 저장소 항목과 미관리 항목은 유지합니다. <span onClick={() => navigateTo('/commands/agents-install')} class="text-indigo-600 hover:underline cursor-pointer">agents install</span>로 설치한 내장 스킬은 <code>.ctxbin-bundled.json</code>에 별도로 기록되므로 <code>sync --prune</code>이 삭제하지 않습니다. 두 파일 모두 ~/.ctxbin/config.json의 자격 증명과 별개입니다. 자세한 내용은 <span onClick={() => navigateTo('/commands/sync')} class="text-indigo-600 hover:underline cursor-pointer">sync 명령어</span>에서 확인하세요.</p>
 
       <h2>내부 저장소 인터페이스</h2>
       <CodeBlock
@@ -73,6 +90,7 @@ HDEL skill fp-pack`}
   set(hash: string, field: string, value: string): void;
   delete(hash: string, field: string): void;
   list(hash: string): Array<{ field: string; value: string }>;
+  keys?(hash: string): string[];
 }`}
       />
 

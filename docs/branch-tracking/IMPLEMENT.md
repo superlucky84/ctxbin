@@ -231,12 +231,39 @@ Files:
 - `docs/branch-tracking/IMPLEMENT.md` (modified)
 - `docs/branch-tracking/MANUAL_TEST_CHECKLIST.md` (modified)
 
+## Phase 12 — Bilingual Docs Site Pages & Skill Trigger Refinement: done
+
+Refs: RQ-1, RQ-2, RQ-3, RQ-4, RQ-6, RQ-9, DC-8, DC-11, DC-12, M-5, M-6, M-9
+
+- Entry: User refined `ctxbin-branch` trigger rules to per-session first commit without pre-checking via `branch load`, and requested updating the bilingual documentation site (`docs/src/`) alongside `README.md`.
+- [x] Refine `skills/ctxbin-branch/SKILL.md` so agents run `ctxbin branch set` once on their first commit on a working branch in the current session (relying on session memory, never calling `branch load` beforehand) and skip subsequent commits in the same session.
+- [x] Add bilingual docs site pages `docs/src/pages/AgentsInstall.tsx` (`/commands/agents-install`) and `docs/src/pages/BranchCommands.tsx` (`/commands/branch`) and wire them into `docs/src/components/Layout.tsx` and `docs/src/components/Sidebar.tsx`.
+- [x] Update `StorageModel{,_ko}.tsx` (`branch` hash, `HKEYS ctx`, `Store.keys?`, `.ctxbin-bundled.json`), `Home{,_ko}.tsx`, `QuickStart{,_ko}.tsx`, and `AgentAddon{,_ko}.tsx` with `agents install` and optional `branch` links.
+- Baseline: `docs` `pnpm exec tsc --noEmit && pnpm build` passes (0 errors), root `pnpm build && pnpm test` passes.
+- Exit: README, bundled skills, design docs, and bilingual documentation site are all aligned on the final hook-free `--ext branch` contract.
+
+Files:
+- `skills/ctxbin-branch/SKILL.md` (modified)
+- `docs/src/pages/AgentsInstall.tsx` (added)
+- `docs/src/pages/BranchCommands.tsx` (added)
+- `docs/src/components/Layout.tsx` (modified)
+- `docs/src/components/Sidebar.tsx` (modified)
+- `docs/src/pages/StorageModel.tsx` (modified)
+- `docs/src/pages/StorageModel_ko.tsx` (modified)
+- `docs/src/pages/Home.tsx` (modified)
+- `docs/src/pages/Home_ko.tsx` (modified)
+- `docs/src/pages/QuickStart.tsx` (modified)
+- `docs/src/pages/QuickStart_ko.tsx` (modified)
+- `docs/src/pages/AgentAddon.tsx` (modified)
+- `docs/src/pages/AgentAddon_ko.tsx` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
 ## Handoff
 
-- Done: Phases 1–11 complete on `feat/branch-tracking-and-agents-install` (PR #9) — minimal hook-free `ctxbin branch` namespace + `ctxbin agents install [--ext branch|all]` with full tests and aligned docs.
+- Done: Phases 1–12 complete on `feat/branch-tracking-and-agents-install` (PR #9) — minimal hook-free `ctxbin branch` namespace, `ctxbin agents install [--ext branch|all]`, refined `ctxbin-branch` skill, README, and bilingual docs site pages.
 - Next: Review and merge PR #9 into `main`, then verify live Upstash/client manual checks (`M-1`..`M-6`, `M-9`, `M-10`) before cutting a release.
 - Blockers: none.
-- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`); prior commits `af25f68`, `75d55e4`, `9d5dd4f`, `5276c66`.
+- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`).
 
 ## Validation record — 2026-12-22
 
@@ -246,5 +273,6 @@ Environment: Linux (Ubuntu 24.04), Node `v22`, pnpm.
 - `pnpm test`: 114 cases, 112 passed, 0 failed, 2 existing environment skips.
   - `tests/branch.test.js`: 5 cases (CRUD, separate `branch` hash, no auto-delete on `done`, project scoping including `@scope/pkg`, `HKEYS ctx` best-effort check, `doneAt` preservation & `--by` sanitization, corrupt JSON skipping, untracked `done` guard, desc length bound, detached HEAD refusal, `--with-ctx` delete, `ctxbin help` check, CLI mock Upstash E2E).
   - `tests/agents-install.test.js`: 5 cases (home auto-detection, `--dry-run`, default core-only install vs `--ext branch` / `--ext all`, upgrade & `--force` ownership transfer from `.ctxbin-sync.json`, `sync --prune` coexistence for both `ctxbin` and `ctxbin-branch`, `--local` deduplication, symlink refusal, offline CLI execution).
+- `docs` (`pnpm exec tsc --noEmit && pnpm build`): passed (0 errors, Vite bundle built cleanly).
 - `npm pack --dry-run`: passed with 13 expected package files (`ctxbin-1.6.0.tgz`, 144.9 kB).
 - No real Upstash data, real user `~/.claude`/`~/.codex`/`~/.gemini` folders, npm release, or `main` branch was modified.

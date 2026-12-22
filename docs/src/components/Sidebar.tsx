@@ -37,6 +37,8 @@ const menuData: MenuSection[] = [
       { text: { en: 'agent Commands', ko: 'agent 명령어' }, link: '/commands/agent' },
       { text: { en: 'skill Commands', ko: 'skill 명령어' }, link: '/commands/skill' },
       { text: { en: 'sync Command', ko: 'sync 명령어' }, link: '/commands/sync' },
+      { text: { en: 'agents install', ko: 'agents install' }, link: '/commands/agents-install' },
+      { text: { en: 'branch (Optional)', ko: 'branch (선택)' }, link: '/commands/branch' },
       { text: { en: 'Backup / Restore', ko: '백업 / 복구' }, link: '/commands/backup-restore' },
     ],
   },

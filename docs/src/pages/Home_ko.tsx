@@ -82,6 +82,16 @@ export const HomeKo = mount(() => {
           add-on은 에이전트에게 컨텍스트 형식(요약, 다음 단계, 결정사항)과
           <code>npx ctxbin ctx save/load</code> 사용법을 알려줍니다.
         </p>
+
+        <h3 class="text-lg font-semibold mt-6 mb-2">방법 3: 글로벌 내장 스킬 설치 (Claude Code, Codex, Antigravity)</h3>
+        <p>Upstash 자격 증명 없이 기본 <code>ctxbin</code> 스킬을 한 번에 글로벌 설치하세요:</p>
+        <CodeBlock
+          language="bash"
+          code={`npx ctxbin agents install`}
+        />
+        <p class="text-sm text-gray-600 dark:text-gray-400">
+          대상 지정, <code>--local</code>, 선택적 <code>--ext branch</code> 브랜치 추적은 <span onClick={() => navigateTo('/commands/agents-install')} class="text-indigo-600 hover:underline cursor-pointer">agents install</span>에서 확인하세요.
+        </p>
       </div>
 
       <div class="mb-12">
@@ -176,7 +186,7 @@ npx ctxbin sync --target all`} />
         </p>
       </div>
       <p>같은 이름 미관리 항목의 교체에는 --force가 필요합니다. 미리보기에서 replace-unmanaged로 표시하며, 관리 항목의 내용·권한이 같으면 unchanged로 표시해 다시 쓰지 않습니다.</p>
-      <p>원본 스킬·에이전트 데이터를 로컬 복구 파일에 보관하려면 <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">백업·복구 안내</span>.</p>
+      <p>원본 스킬·에이전트 데이터를 로컬 복구 파일에 보관하려면 <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">백업·복구 안내</span>를, 작업 브랜치 상태·설명을 선택적으로 추적하려면 <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch 명령어</span>를 참고하세요.</p>
     </div>
   );
 });

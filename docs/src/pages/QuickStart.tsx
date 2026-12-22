@@ -57,6 +57,17 @@ CTXBIN_STORE_TOKEN: ...`}
 "Use npx ctxbin to load the current context."`}
       />
 
+      <h3>Option 3: Global bundled skill (Claude Code, Codex, Antigravity)</h3>
+      <p>Install the bundled core <code>ctxbin</code> skill globally without copying add-on snippets per repo (works offline without Upstash credentials):</p>
+      <CodeBlock
+        language="bash"
+        code={`npx ctxbin agents install --dry-run
+npx ctxbin agents install`}
+      />
+      <p>
+        See <span onClick={() => navigateTo('/commands/agents-install')} class="text-indigo-600 hover:underline cursor-pointer">agents install</span> for options or <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch commands</span> if you also want optional branch tracking (<code>--ext branch</code>).
+      </p>
+
       <h3>Skill management with agents</h3>
       <p>You can also ask agents to save skills to ctxbin:</p>
       <CodeBlock
