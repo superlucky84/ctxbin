@@ -13,13 +13,18 @@ interface UpstashResponse<T> {
   error?: string;
 }
 
-export function createStore(url: string, token: string): Store {
+export interface CreateStoreOptions {
+  timeoutMs?: number;
+}
+
+export function createStore(url: string, token: string, options?: CreateStoreOptions): Store {
   const baseUrl = url.replace(/\/$/, "");
+  const timeoutMs = options?.timeoutMs ?? STORE_REQUEST_TIMEOUT_MS;
 
   async function command<T>(cmd: string, ...args: string[]): Promise<T> {
     let res: Response;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), STORE_REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       res = await fetch(baseUrl, {
         method: "POST",
@@ -32,7 +37,7 @@ export function createStore(url: string, token: string): Store {
       });
     } catch (err) {
       if (controller.signal.aborted) {
-        return fail("NETWORK", `store request timed out after ${STORE_REQUEST_TIMEOUT_MS}ms`);
+        return fail("NETWORK", `store request timed out after ${timeoutMs}ms`);
       }
       return fail("NETWORK", `store request failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {

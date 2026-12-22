@@ -44,6 +44,9 @@ See the [sync command guide](https://superlucky84.github.io/ctxbin/#/commands/sy
 
 ## Features
 - Branch-scoped `ctx` keys (auto-inferred from git repo + branch)
+- Dedicated `branch` tracking (`branch set/done/list/load/delete/flush`) with one-line summaries and active/done status (no auto-delete)
+- Global bundled `ctxbin` skill installer (`agents install`) for Claude Code, Codex, and Antigravity (no remote store required)
+- First-commit Git hooks (`hook install/uninstall`) with sandbox/offline `.git/ctxbin-pending/` outbox and automatic flush
 - `agent` and `skill` storage for reusable prompts and workflows
 - `skillpack`: tar.gz + Base64 directory bundles (deterministic)
 - `skillref`: GitHub directory reference (default branch or pinned commit)
@@ -117,6 +120,35 @@ npx ctxbin ctx load my-project/main --raw
 
 `--raw` is intended for sync/migration tooling. It prints a warning by default.
 For automation, suppress this warning with `CTXBIN_SUPPRESS_RAW_WARN=1`.
+
+### branch (dedicated branch status & summary tracker)
+```bash
+npx ctxbin branch set --desc "Fix scroll event listener memory leak" --by claude
+npx ctxbin branch done --desc "Scroll leak fix verified" --by claude
+npx ctxbin branch list
+npx ctxbin branch list --status done
+npx ctxbin branch list --all --json
+npx ctxbin branch delete my-project/feat/scroll --with-ctx
+```
+
+> `branch done` only marks a branch as completed — it never deletes git branches or `branch`/`ctx` keys automatically.
+
+### Install bundled ctxbin skill globally (`agents install`)
+Install the bundled `ctxbin` skill (`ctxbin help`) into Claude Code, Codex, and Antigravity without Upstash credentials:
+```bash
+npx ctxbin agents install --dry-run
+npx ctxbin agents install
+npx ctxbin agents install --target all
+npx ctxbin agents install --local
+```
+
+### First-commit Git hooks (`hook`)
+Automatically record new working branches on their first commit (sandbox/offline safe via `.git/ctxbin-pending/`):
+```bash
+npx ctxbin hook install --dry-run
+npx ctxbin hook install
+npx ctxbin hook uninstall
+```
 
 ### agent (string-only)
 ```bash

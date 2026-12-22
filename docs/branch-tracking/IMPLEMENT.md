@@ -1,0 +1,141 @@
+# Branch tracking & global agent install — implementation
+
+## Phase 1 — Requirements and design: done
+
+Refs: RQ-1, RQ-2, RQ-3, RQ-4, RQ-5, RQ-6, RQ-7, RQ-8, RQ-9, RQ-10, DC-1, DC-2, DC-3, DC-4, DC-5, DC-6, DC-7, DC-8, DC-9, DC-10
+
+- Entry: Feature branch `feat/branch-tracking-and-agents-install` created from `main` (`92321c350e49d683ef0eb04e8cc7c1e54701618f`), baseline test suite passing.
+- [x] Author `REQUIREMENTS.md` with stable IDs (`RQ-1`..`RQ-10`), constraints, and non-goals.
+- [x] Author `DESIGN.md` with `branch` hash schema, command contracts, outbox/hook design, and resolved decisions (`DC-1`..`DC-10`).
+- [x] Author `IMPLEMENT.md` with phased plan, baseline tests, hardening/integration phases, and `MANUAL_TEST_CHECKLIST.md` (`M-1`..`M-10`).
+- Baseline: Verify all four docs are aligned and non-contradictory.
+- Exit: Planning complete and ready for Phase 2 implementation.
+
+Files:
+- `docs/branch-tracking/REQUIREMENTS.md` (added)
+- `docs/branch-tracking/DESIGN.md` (added)
+- `docs/branch-tracking/IMPLEMENT.md` (added)
+- `docs/branch-tracking/MANUAL_TEST_CHECKLIST.md` (added)
+
+## Phase 2 — Branch tracking namespace and CLI: done
+
+Refs: RQ-1, RQ-2, RQ-3, RQ-4, RQ-5, RQ-8, RQ-10, DC-1, DC-2, DC-3, DC-4, DC-10, M-1, M-2, M-3, M-4
+
+- Entry: Phase 1 complete.
+- [x] Extend `src/git.ts` with helpers for git repo context (`getGitContext`, `getGitCommonDir`, `getProjectName`) without changing `inferCtxKey()` behavior.
+- [x] Implement `src/branch.ts`: record codec/validation, pending outbox read/write/remove/flush (create-if-absent), and `setBranch`, `markBranchDone`, `loadBranch`, `listBranches`, `deleteBranch`, `flushPendingBranches`.
+- [x] Wire `ctxbin branch set|done|load|list|delete|flush` into `src/cli.ts` with strict flag validation and export library APIs in `src/index.ts`.
+- [x] Add `tests/branch.test.js` covering CRUD, `done` no-auto-delete + `[auto]` warning, `list` project scoping / `[auto]` tip / `[ctx]` badge / `--json`, `--with-ctx` delete, and create-if-absent pending flush.
+- Baseline: `pnpm test` passes including `tests/branch.test.js` and `pnpm exec tsc --noEmit`.
+- Exit: Users and agents can track, complete, list, flush, and explicitly delete branch entries in the dedicated `branch` hash.
+
+Files:
+- `src/store.ts` (modified)
+- `src/git.ts` (modified)
+- `src/branch.ts` (added)
+- `src/cli.ts` (modified)
+- `src/index.ts` (modified)
+- `tests/branch.test.js` (added)
+- `docs/branch-tracking/REQUIREMENTS.md` (modified)
+- `docs/branch-tracking/DESIGN.md` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
+## Phase 3 — Global bundled skill installer (`ctxbin agents install`): done
+
+Refs: RQ-6, RQ-10, DC-6, DC-7, DC-10, M-5, M-6
+
+- Entry: Phase 2 complete.
+- [x] Implement `src/agents-install.ts`: bundled `SKILL.md` installation into Claude Code, Codex, and Antigravity with client auto-detection, `--target`, `--dry-run`, `--force`, `--local`, `--skills-dir`, and `.ctxbin-bundled.json` tracking separate from `.ctxbin-sync.json`.
+- [x] Wire `ctxbin agents install` into `src/cli.ts` (before config loading so no Upstash credentials or network are required) and export in `src/index.ts`.
+- [x] Add `tests/agents-install.test.js` covering auto-detection, explicit targets, `--local` shared `.agents/skills` deduplication, `--dry-run`, upgrade replacement, unmanaged/`sync` collision refusal without `--force`, and `sync --prune` coexistence.
+- Baseline: `pnpm test` passes including `tests/agents-install.test.js` and `pnpm exec tsc --noEmit`.
+- Exit: `ctxbin agents install` installs the bundled `ctxbin` skill locally without remote store access and coexists safely with `ctxbin sync`.
+
+Files:
+- `src/agents-install.ts` (added)
+- `src/cli.ts` (modified)
+- `src/index.ts` (modified)
+- `tests/agents-install.test.js` (added)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
+## Phase 4 — First-commit Git hook and sandbox outbox (`ctxbin hook`): done
+
+Refs: RQ-7, RQ-8, RQ-10, DC-4, DC-5, DC-9, DC-10, M-7, M-8
+
+- Entry: Phase 3 complete.
+- [x] Implement `src/hook.ts`: `installHooks`, `uninstallHooks`, `runPostCommitHook`, `runPrePushHook`, draft description builder (branch description -> commit subject -> generic/short subject + changed-file hint), protected-branch & merge/rebase skip guards, and short-timeout silent remote flush fallback.
+- [x] Wire `ctxbin hook install|uninstall|run` into `src/cli.ts` and export in `src/index.ts`.
+- [x] Add `tests/hook.test.js` covering hook install/uninstall idempotency, preserving existing hooks and custom `core.hooksPath`, first-commit pending creation when offline/sandboxed, skipping protected branches & second commits & rebase/merge, generic `wip` file-hint enrichment, `pre-push` flush, and create-if-absent preservation of richer remote entries.
+- Baseline: `pnpm test` passes including `tests/hook.test.js` and `pnpm exec tsc --noEmit`.
+- Exit: Repository hooks register first commits safely across online, offline, and sandboxed environments without blocking git operations.
+
+Files:
+- `src/hook.ts` (added)
+- `src/cli.ts` (modified)
+- `src/index.ts` (modified)
+- `tests/hook.test.js` (added)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
+## Phase 5 — Bundled skill, README, and documentation updates: done
+
+Refs: RQ-9, RQ-10, DC-8, M-9
+
+- Entry: Phase 4 complete.
+- [x] Update `skills/ctxbin/SKILL.md` and `scripts/copy-skills.js` description so `ctxbin help` and `ctxbin agents install` clearly document `branch`, `agents install`, `hook`, and the agent workflow rules for both local and cloud environments.
+- [x] Update `README.md` with quick usage for `agents install`, `branch`, and `hook`.
+- Baseline: `pnpm build`, `ctxbin help` inspection, and `pnpm test` (including bundled skill fallback tests).
+- Exit: Bundled skill and user-facing docs match implemented CLI behavior accurately.
+
+Files:
+- `skills/ctxbin/SKILL.md` (modified)
+- `scripts/copy-skills.js` (modified)
+- `README.md` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
+## Phase 6 — Test Hardening: done
+
+Refs: RQ-1, RQ-2, RQ-3, RQ-4, RQ-5, RQ-6, RQ-7, RQ-8, RQ-10, DC-1, DC-3, DC-4, DC-5, DC-6, DC-9, DC-10
+
+- Entry: Phase 5 complete.
+- [x] Verify edge cases: malformed/corrupt JSON in remote `branch` hash or pending files, detached HEAD handling, foreign/conflicting CLI flags across `branch`/`agents`/`hook`/`ctx`/`sync`/`backup`, Unicode/multiline `--desc` normalization, symlink/unsafe paths in `agents install`, and concurrent/interrupted pending files.
+- [x] Verify `store.ts` custom timeout support for hook flush does not alter default `STORE_REQUEST_TIMEOUT_MS` for normal commands.
+- Baseline: All unit and hardening tests pass with 0 failures and clean `tsc --noEmit`.
+- Exit: Failure paths return deterministic `CTXBIN_ERR` codes (or silent exit 0 for hook runs) with zero data loss.
+
+Files:
+- `tests/branch.test.js` (modified)
+- `tests/agents-install.test.js` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
+## Phase 7 — Integration Test: done
+
+Refs: RQ-1, RQ-3, RQ-4, RQ-6, RQ-7, RQ-8, RQ-9, RQ-10, M-1, M-5, M-7, M-9, M-10
+
+- Entry: Phase 6 complete.
+- [x] Run end-to-end CLI flow against a disposable mock Upstash HTTP store and real temporary git repo: `agents install` -> `hook install` -> first commit offline (pending created) -> `branch list` (auto-flush + `[auto]` shown) -> `branch done` without `--desc` (warns) -> `branch done --desc` (cleanly marked done, git branch untouched) -> explicit `branch delete --with-ctx`.
+- [x] Run full `pnpm test`, `pnpm exec tsc --noEmit`, and `npm pack --dry-run` smoke verification.
+- [x] Update `IMPLEMENT.md` Handoff and validation record, then commit and push `feat/branch-tracking-and-agents-install`.
+- Exit: Complete automated suite passes and feature branch is pushed for review.
+
+Files:
+- `tests/hook.test.js` (modified)
+- `docs/branch-tracking/IMPLEMENT.md` (modified)
+
+## Handoff
+
+- Done: Phases 1–7 complete on `feat/branch-tracking-and-agents-install` — canonical doc-driven docs in `docs/branch-tracking/`, dedicated `branch` namespace & CLI (`src/branch.ts`), local bundled skill installer (`src/agents-install.ts`), first-commit & pre-push git hook + sandbox pending outbox (`src/hook.ts`), updated bundled `skills/ctxbin/SKILL.md` and `README.md`, and 15 new unit/hardening/E2E tests.
+- Next: Review changes (optional `doc-driven-reviewer-v1` check), open/merge PR into `main`, and verify live Upstash/client manual checks in `MANUAL_TEST_CHECKLIST.md` (`M-1`..`M-10`) before cutting a release.
+- Blockers: none.
+- Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`).
+
+## Validation record — 2026-12-22
+
+Environment: Linux (Ubuntu 24.04), Node `v22`, pnpm.
+
+- `pnpm exec tsc --noEmit`: passed (0 errors).
+- `pnpm test`: 119 cases, 117 passed, 0 failed, 2 existing environment skips.
+  - `tests/branch.test.js`: 6 cases (CRUD, separate `branch` hash, no auto-delete on `done`, `[auto]` warning & refinement, project scoping, `[ctx]`/`[pending]` badges, create-if-absent pending flush, corrupt remote/pending resilience, detached HEAD guard, CLI mock Upstash E2E).
+  - `tests/agents-install.test.js`: 4 cases (home auto-detection, `--dry-run`, upgrade vs user-edit/sync-managed collision guard, `--local` shared `.agents/skills` deduplication, `sync --prune` coexistence, symlink refusal, offline CLI execution).
+  - `tests/hook.test.js`: 5 cases (install/uninstall idempotency, existing hook + custom `core.hooksPath` preservation, protected/rebase/second-commit skips, `wip` file-hint enrichment, `branch.<name>.description` priority, real `git commit` offline hook trigger, full CLI E2E flow).
+- `npm pack --dry-run`: passed with the expected 11 package files (`ctxbin-1.6.0.tgz`).
+- No real Upstash data, real user `~/.claude`/`~/.codex`/`~/.gemini` folders, npm release, or `main` branch was modified.

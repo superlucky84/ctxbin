@@ -19,9 +19,9 @@ async function main() {
     const frontmatter = [
       "---",
       "name: ctxbin",
-      "description: Use ctxbin for context handoff, remote skill and agent management, backup and recovery, and explicitly requested local sync into Claude Code, Codex, or Antigravity.",
+      "description: Use ctxbin for context handoff, branch status tracking, global bundled skill installation, remote skill and agent management, backup and recovery, and explicitly requested local sync into Claude Code, Codex, or Antigravity.",
       "metadata:",
-      "  short-description: Context handoff, selected local sync, and backup/recovery",
+      "  short-description: Context handoff, branch tracking, local sync, and backup/recovery",
       `  version: ${pkg.version}`,
       "---",
       "",

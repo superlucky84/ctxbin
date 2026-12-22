@@ -14,3 +14,56 @@ export { normalizeSkillMarkdown, renderAgentMarkdown, validateInstallName, SYNC_
 export type { SyncTarget } from "./install-format";
 export { backupResources, parseResourceBackup, readResourceBackup, restoreResources } from "./backup";
 export type { ResourceBackup, RestoreAction } from "./backup";
+export {
+  BRANCH_HASH,
+  normalizeBranchDesc,
+  validateBranchKey,
+  splitBranchKey,
+  parseBranchRecord,
+  serializeBranchRecord,
+  writePendingBranch,
+  readPendingBranch,
+  readPendingBranches,
+  removePendingBranch,
+  flushPendingBranches,
+  setBranch,
+  markBranchDone,
+  loadBranch,
+  listBranches,
+  deleteBranch,
+  formatBranchList,
+  formatBranchDetail,
+} from "./branch";
+export type {
+  BranchStatus,
+  BranchDescSource,
+  BranchRecord,
+  PendingBranchEntry,
+  BranchListItem,
+  FlushResult,
+  SetBranchOptions,
+  MarkBranchDoneOptions,
+  ListBranchesOptions,
+} from "./branch";
+export { getGitContext, tryGetGitContext, inferCtxKey, inferBranchKey, getGitHooksDir } from "./git";
+export type { GitContext } from "./git";
+export {
+  BUNDLED_SKILL_NAME,
+  BUNDLED_MANIFEST,
+  AGENTS_TARGET_ERROR,
+  detectInstalledClients,
+  installBundledAgentSkill,
+} from "./agents-install";
+export type { AgentsInstallOptions, AgentsInstallAction } from "./agents-install";
+export {
+  HOOK_BLOCK_START,
+  HOOK_BLOCK_END,
+  DEFAULT_PROTECTED_BRANCHES,
+  installHooks,
+  uninstallHooks,
+  isGenericCommitSubject,
+  buildHookDraftDescription,
+  runPostCommitHook,
+  runPrePushHook,
+} from "./hook";
+export type { HookName, HookManageOptions, HookManageAction, PostCommitHookResult, RunHookOptions } from "./hook";

@@ -6,12 +6,30 @@ import { fail } from "./errors";
 
 const execFileAsync = promisify(execFile);
 
-async function git(args: string[]): Promise<string> {
+export interface GitContext {
+  root: string;
+  gitDir: string;
+  gitCommonDir: string;
+  project: string;
+  branch: string;
+  detached: boolean;
+}
+
+async function git(args: string[], cwd?: string): Promise<string> {
   try {
-    const { stdout } = await execFileAsync("git", args, { encoding: "utf8" });
+    const { stdout } = await execFileAsync("git", args, { encoding: "utf8", cwd });
     return stdout.trim();
   } catch {
     return fail("NOT_IN_GIT", "not inside a git repository");
+  }
+}
+
+export async function runGitOptional(args: string[], cwd?: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync("git", args, { encoding: "utf8", cwd });
+    return stdout.trim();
+  } catch {
+    return null;
   }
 }
 
@@ -19,15 +37,21 @@ async function getPackageJsonName(root: string): Promise<string | null> {
   try {
     const content = await readFile(path.join(root, "package.json"), "utf8");
     const pkg = JSON.parse(content);
-    return typeof pkg.name === "string" ? pkg.name : null;
+    return typeof pkg.name === "string" && pkg.name.trim() ? pkg.name.trim() : null;
   } catch {
     return null;
   }
 }
 
-export async function inferCtxKey(): Promise<string> {
-  const root = await git(["rev-parse", "--show-toplevel"]);
-  const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"]);
+export async function getGitContext(
+  cwd?: string,
+  options?: { quiet?: boolean }
+): Promise<GitContext> {
+  const effectiveCwd = cwd ?? process.cwd();
+  const root = await git(["rev-parse", "--show-toplevel"], effectiveCwd);
+  const branch = await git(["rev-parse", "--abbrev-ref", "HEAD"], effectiveCwd);
+  const rawGitDir = await git(["rev-parse", "--git-dir"], effectiveCwd);
+  const rawCommonDir = (await runGitOptional(["rev-parse", "--git-common-dir"], effectiveCwd)) ?? rawGitDir;
   const folderName = path.basename(root);
 
   if (!folderName || !branch) {
@@ -35,15 +59,52 @@ export async function inferCtxKey(): Promise<string> {
   }
 
   const pkgName = await getPackageJsonName(root);
-
+  let project = folderName;
   if (pkgName) {
-    if (pkgName !== folderName) {
+    if (pkgName !== folderName && !options?.quiet) {
       process.stderr.write(
         `CTXBIN_WARN: package.json name "${pkgName}" differs from folder name "${folderName}". Using "${pkgName}".\n`
       );
     }
-    return `${pkgName}/${branch}`;
+    project = pkgName;
   }
 
-  return `${folderName}/${branch}`;
+  return {
+    root,
+    gitDir: path.resolve(effectiveCwd, rawGitDir),
+    gitCommonDir: path.resolve(effectiveCwd, rawCommonDir),
+    project,
+    branch,
+    detached: branch === "HEAD",
+  };
+}
+
+export async function tryGetGitContext(
+  cwd?: string,
+  options?: { quiet?: boolean }
+): Promise<GitContext | null> {
+  try {
+    return await getGitContext(cwd, options);
+  } catch {
+    return null;
+  }
+}
+
+export async function inferCtxKey(cwd?: string): Promise<string> {
+  const ctx = await getGitContext(cwd);
+  return `${ctx.project}/${ctx.branch}`;
+}
+
+export async function inferBranchKey(cwd?: string): Promise<string> {
+  const ctx = await getGitContext(cwd);
+  if (ctx.detached) {
+    return fail("INVALID_INPUT", "cannot infer branch key on detached HEAD; pass an explicit <project>/<branch> key");
+  }
+  return `${ctx.project}/${ctx.branch}`;
+}
+
+export async function getGitHooksDir(cwd?: string): Promise<string> {
+  const effectiveCwd = cwd ?? process.cwd();
+  const raw = await git(["rev-parse", "--git-path", "hooks"], effectiveCwd);
+  return path.resolve(effectiveCwd, raw);
 }
