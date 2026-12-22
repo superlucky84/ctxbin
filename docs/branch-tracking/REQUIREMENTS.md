@@ -27,19 +27,22 @@ In addition, installing the bundled `ctxbin` skill (`ctxbin help`) globally for 
   - Defaults to the current git repository's project prefix when inside git (or all projects when `--all` is passed or outside git).
   - Surfaces a concise nudge when `[auto]` draft descriptions exist so agents recognize and upgrade them.
 - **RQ-5 (Draft-description nudge on `done`)**: When `ctxbin branch done` is invoked without `--desc` on a branch whose current `descSource` is `"auto"`, emit an explicit `CTXBIN_WARN` reminding the user/agent to provide a final `--desc` summary.
-- **RQ-6 (Global bundled skill installer)**:
-  - `ctxbin agents install [--target claude|codex|antigravity|all] [--dry-run] [--force] [--local] [--skills-dir <path>]` installs the bundled `ctxbin` skill (`dist/skills/ctxbin/SKILL.md`) locally without requiring Upstash credentials or network access (matching `docatlas agents install` UX).
+- **RQ-6 (Global bundled skill installer with optional extensions)**:
+  - `ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all] [--dry-run] [--force] [--local] [--skills-dir <path>]` installs bundled skills locally without requiring Upstash credentials or network access (matching `docatlas agents install` UX).
+  - Default `agents install` installs **only** the core `ctxbin` skill (`dist/skills/ctxbin/SKILL.md`), keeping branch-tracking agent rules completely out of the default install so existing users are unaffected.
+  - Passing `--ext branch` (or `--ext all`) additionally installs the optional `ctxbin-branch` extension skill (`dist/skills/ctxbin-branch/SKILL.md`).
   - Auto-detects installed clients in `$HOME` when `--target` is omitted (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
-  - Protects user-modified or `ctxbin sync`-managed files unless `--force` is passed, and never causes `ctxbin sync --prune` to delete a bundled install.
+  - Protects user-modified or `ctxbin sync`-managed files unless `--force` is passed, and never causes `ctxbin sync --prune` to delete bundled installs.
 - **RQ-7 (First-commit Git hook & sandbox-safe pending outbox)**:
-  - `ctxbin hook install [--dry-run]` and `ctxbin hook uninstall [--dry-run]` manage clearly delimited managed blocks in repository `post-commit` and `pre-push` hooks without overwriting existing user hooks or breaking Husky/custom `core.hooksPath`.
-  - On the first commit on a non-protected branch (`main`, `master`, `develop`, detached `HEAD`, and in-progress merge/rebase/cherry-pick skipped), `ctxbin hook run post-commit` builds a draft description (`branch.<name>.description` if set, otherwise first commit subject, enriched with changed-file hints when the subject is short/generic such as `wip`, `fix`, `test`).
+  - `ctxbin hook install [--dry-run]` and `ctxbin hook uninstall [--dry-run]` manage clearly delimited managed blocks in repository `post-commit` and `pre-push` hooks without overwriting existing user hooks or breaking Husky/custom `core.hooksPath`. Hooks are strictly opt-in per repository and never installed by `agents install`.
+  - On the first commit on a non-protected branch (`main`, `master`, `develop`, detached `HEAD`, merge commits, and in-progress merge/rebase/cherry-pick/revert skipped), `ctxbin hook run post-commit` builds a draft description (`branch.<name>.description` if set, otherwise first commit subject, enriched with changed-file hints when the subject is short/generic such as `wip`, `fix`, `test`).
   - Always writes a local pending record under `<git-common-dir>/ctxbin-pending/` first so commits inside network-restricted sandboxes (e.g., Codex) or offline environments succeed with zero delay or failure, then attempts a fast non-blocking remote flush.
 - **RQ-8 (Safe automatic flush without clobbering)**:
-  - `ctxbin hook run pre-push`, `ctxbin branch flush`, and remote `ctxbin branch` reads/writes flush `.git/ctxbin-pending/` entries using **create-if-absent** semantics so an older hook draft never overwrites a richer agent/manual branch record.
+  - `ctxbin hook run pre-push`, `ctxbin branch flush`, and remote `ctxbin branch` reads/writes flush `.git/ctxbin-pending/` entries using atomic **create-if-absent** (`HSETNX`) semantics so an older hook draft never overwrites a richer agent/manual branch record.
   - `ctxbin branch list` merges unsynced local pending entries (`[pending]`) so locally committed branches remain visible even before push/sync.
-- **RQ-9 (Cross-environment agent support — local & cloud)**:
-  - Update bundled `skills/ctxbin/SKILL.md` (`ctxbin help` and `ctxbin agents install`) so Claude Code, Codex, and Antigravity consistently use `ctxbin branch set` on branch work, `ctxbin branch done --desc ...` on completion (never auto-deleting branches), and `ctxbin branch list` when asked for branches — working identically in ephemeral cloud VMs (via skill rules) and local machines (via skill rules + git hooks).
+- **RQ-9 (Cross-environment agent support — opt-in extension skill)**:
+  - Keep core `skills/ctxbin/SKILL.md` (`ctxbin help` and default `ctxbin agents install`) free of automatic branch-tracking rules.
+  - Provide optional bundled `skills/ctxbin-branch/SKILL.md` (installed via `ctxbin agents install --ext branch`) so opted-in Claude Code, Codex, and Antigravity agents consistently use `ctxbin branch set` on branch work, `ctxbin branch done --desc ...` on completion (never auto-deleting branches), and `ctxbin branch list` when asked for branches — working identically in ephemeral cloud VMs and local machines.
 - **RQ-10 (Backward compatibility & existing data safety)**:
   - Existing `ctx`, `agent`, `skill`, `sync`, `backup`, `restore`, `init`, and `help` commands retain their exact contracts and error codes (`CTXBIN_ERR`).
   - `backup` / `restore` remain scoped to `skill` and `agent` hashes only.

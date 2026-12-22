@@ -92,10 +92,15 @@ ctxbin branch flush
 ### 2. `ctxbin agents install`
 
 ```sh
-ctxbin agents install [--target claude|codex|antigravity|all] [--dry-run] [--force] [--local] [--skills-dir <path>]
+ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all] [--dry-run] [--force] [--local] [--skills-dir <path>]
 ```
 
-- Purely local: reads bundled `dist/skills/ctxbin/SKILL.md` without calling `loadConfig()` or Redis.
+- Purely local: reads bundled `dist/skills/ctxbin/SKILL.md` (and selected extension skills such as `dist/skills/ctxbin-branch/SKILL.md`) without calling `loadConfig()` or Redis.
+- Extension selection (`--ext`):
+  - Default (omitted `--ext`): installs **only** core `ctxbin` (`dist/skills/ctxbin/SKILL.md`), which contains no automatic branch-tracking rules.
+  - `--ext branch` (repeatable) or `--ext all`: installs core `ctxbin` plus the optional `ctxbin-branch` extension skill (`dist/skills/ctxbin-branch/SKILL.md`).
+  - Unknown `--ext` values fail with `INVALID_INPUT` before writing anything.
+  - `agents install` never installs git hooks; `ctxbin hook install` remains a separate per-repository opt-in command.
 - Target resolution:
   - Explicit `--target claude|codex|antigravity|all` selects those clients.
   - Omitted `--target`:
@@ -104,21 +109,21 @@ ctxbin agents install [--target claude|codex|antigravity|all] [--dry-run] [--for
       - `codex`: `~/.codex` or `~/.agents` exists
       - `antigravity`: `~/.gemini/config`, `~/.gemini/antigravity`, or `~/.gemini/antigravity-cli` exists
       - If none exist, fails with `INVALID_INPUT` suggesting `--target claude|codex|antigravity|all` or `--local`.
-    - In `--local` mode: installs into workspace project roots (`.claude/skills` for `claude`, `.agents/skills` shared for `codex`/`antigravity`) — deduplicating identical destination directories so `.agents/skills/ctxbin` is only written once!
+    - In `--local` mode: installs into workspace project roots (`.claude/skills` for `claude`, `.agents/skills` shared for `codex`/`antigravity`) — deduplicating identical destination directories so `.agents/skills/<name>` is only written once!
 - Destination paths:
-  - Global: reuses `SYNC_TARGETS[target].skills` (`~/.claude/skills/ctxbin/SKILL.md`, `~/.agents/skills/ctxbin/SKILL.md`, `~/.gemini/config/skills/ctxbin/SKILL.md`).
-  - `--local`: `<cwd>/.claude/skills/ctxbin/SKILL.md` (`claude`), `<cwd>/.agents/skills/ctxbin/SKILL.md` (`codex`, `antigravity`).
+  - Global: reuses `SYNC_TARGETS[target].skills` (`~/.claude/skills/<name>/SKILL.md`, `~/.agents/skills/<name>/SKILL.md`, `~/.gemini/config/skills/<name>/SKILL.md`).
+  - `--local`: `<cwd>/.claude/skills/<name>/SKILL.md` (`claude`), `<cwd>/.agents/skills/<name>/SKILL.md` (`codex`, `antigravity`).
   - `--skills-dir <path>`: single-target override (same rule as `sync`).
 - Ownership & `sync` coexistence:
-  - Writes a tiny bundled-install marker file `<skills-root>/.ctxbin-bundled.json` (recording `{ version: 1, items: { ctxbin: { sha256, installedAt } } }`), separate from `.ctxbin-sync.json`.
-  - Why separate? Because `ctxbin sync --prune` only prunes entries listed in `.ctxbin-sync.json`, so `sync --prune` will **never** accidentally delete the locally installed bundled `ctxbin` skill!
-  - Collision handling:
+  - Writes a tiny bundled-install marker file `<skills-root>/.ctxbin-bundled.json` (recording `{ version: 1, items: { <name>: { sha256, installedAt } } }`), separate from `.ctxbin-sync.json`.
+  - Why separate? Because `ctxbin sync --prune` only prunes entries listed in `.ctxbin-sync.json`, so `sync --prune` will **never** accidentally delete locally installed bundled skills (`ctxbin` or `ctxbin-branch`)!
+  - Collision handling (preflighted across all targets and skills before any write):
     - Destination absent -> `create`
     - Destination identical to bundled `SKILL.md` (and not tracked by `.ctxbin-sync.json`) -> `unchanged`
     - Destination tracked in `.ctxbin-bundled.json` with matching previous hash -> `replace` (clean upgrade when `ctxbin` updates!)
     - Destination exists but is user-modified, untracked, or tracked in `.ctxbin-sync.json` -> `replace-unmanaged` in `--dry-run`, refused with `INVALID_INPUT` unless `--force` is passed!
-    - When `--force` replaces a remote-synced `ctxbin` entry, cleans the `ctxbin/` directory and removes `ctxbin` from `.ctxbin-sync.json` so ownership cleanly transfers to `.ctxbin-bundled.json`.
-  - Output: tab-separated `[dry-run\t]<action>\t<target>\tskill\tctxbin\t<path>` matching `ctxbin sync`.
+    - When `--force` replaces a remote-synced entry, cleans that skill directory and removes its name from `.ctxbin-sync.json` so ownership cleanly transfers to `.ctxbin-bundled.json`.
+  - Output: tab-separated `[dry-run\t]<action>\t<target>\tskill\t<name>\t<path>` matching `ctxbin sync`.
 
 ---
 
@@ -177,6 +182,7 @@ ctxbin hook run pre-push
 - [x] **DC-5 (Hook chaining over global `core.hooksPath`)**: Install managed blocks in repository hooks (`git rev-parse --git-path hooks`) rather than setting global `core.hooksPath`. Rationale: preserves Husky/lefthook and existing repository hooks while supporting git worktrees.
 - [x] **DC-6 (Bundled skill install manifest separation)**: Track `ctxbin agents install` in `.ctxbin-bundled.json` rather than `.ctxbin-sync.json`. Rationale: prevents `ctxbin sync --prune` from deleting the locally installed bundled `ctxbin` skill while still detecting upgrades and unmanaged collisions.
 - [x] **DC-7 (Auto-detect clients for `agents install`)**: When `--target` is omitted, detect existing client directories in `$HOME` (`claude`, `codex`, `antigravity`) matching `docatlas agents install`; require explicit `--target` if none exist. Rationale: zero-friction single command (`npx ctxbin agents install`) without creating unwanted directories for unused clients.
-- [x] **DC-8 (Cloud + local parity)**: Bundled `skills/ctxbin/SKILL.md` teaches agents to call `ctxbin branch set` / `done` / `list` directly (primary mechanism for cloud VMs and local agents), while git hooks act as a local safety net for manual/untracked commits. Rationale: ephemeral cloud VMs do not inherit local `.git/hooks`, so skill-driven execution ensures consistent behavior across Antigravity, Codex, and Claude.
+- [x] **DC-8 (Cloud + local parity)**: Optional bundled `skills/ctxbin-branch/SKILL.md` (installed via `ctxbin agents install --ext branch`) teaches opted-in agents to call `ctxbin branch set` / `done` / `list` directly (primary mechanism for cloud VMs and local agents), while per-repo git hooks act as an optional local safety net for manual/untracked commits. Rationale: ephemeral cloud VMs do not inherit local `.git/hooks`, so skill-driven execution ensures consistent behavior across Antigravity, Codex, and Claude while keeping default `ctxbin` users unaffected.
 - [x] **DC-9 (Short timeout & silent fallback in hooks)**: Hook remote flush uses a 2–3s timeout and never exits non-zero. Rationale: git commits and pushes must never fail or stall due to offline environments or restricted sandboxes.
 - [x] **DC-10 (CLI flag isolation)**: Keep flag validation strict per command group (`branch`, `agents`, `hook`, `sync`, `backup`, `restore`, `ctx`/`agent`/`skill`) so foreign flags fail immediately with `CTXBIN_ERR INVALID_INPUT` before touching config or network. Rationale: matches existing `ctxbin` CLI determinism.
+- [x] **DC-11 (Opt-in `--ext branch` extension skill split)**: Exclude branch-tracking agent rules from core `skills/ctxbin/SKILL.md` and bundle them as a separate optional extension skill `skills/ctxbin-branch/SKILL.md` installed only when the user passes `--ext branch` (or `--ext all`). Rationale: existing open-source `ctxbin` users running `ctxbin help` or `ctxbin agents install` should never have agents unsolicitedly writing to a `branch` Redis hash; users who want branch tracking explicitly opt in via `--ext branch` (and optionally `ctxbin hook install` per repository).

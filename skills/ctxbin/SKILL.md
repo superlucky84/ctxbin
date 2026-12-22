@@ -2,10 +2,10 @@
 
 ## Sandbox/Network Policy (Important)
 All `ctx`, `agent`, and `skill` `save`, `load`, `list`, and `delete` commands require outbound HTTPS to the remote Upstash store.
-`branch` (`set`, `done`, `load`, `list`, `delete`, `flush`), `sync`, `backup`, and `restore` also require remote-store access, including previews.
+`sync`, `backup`, and `restore` also require remote-store access, including previews.
 Sync downloads selected skillrefs from GitHub; backup/restore preserve their stored references.
 Do not run those commands first in a restricted sandbox, network-disabled runner, or any environment that is likely to block outbound HTTPS.
-`help`, `agents install`, and `hook install/uninstall` are local-only; the remote store is not involved.
+`help` and `agents install` are local-only; the remote store is not involved.
 
 > Quick decision:
 > - Remote command? Run it first in an `unrestricted` or `network-enabled` environment.
@@ -43,7 +43,6 @@ npx ctxbin ctx save --file ctx-pending.md
 
 ## Purpose
 Help agents preserve and restore branch-scoped project context so the next agent can continue work without re-explanation.
-Track active and completed working branches with one-line summaries in a dedicated `branch` namespace.
 Store reusable skills and agent rules remotely, install them into local Claude Code, Codex, or Antigravity via `sync`,
 or install this bundled `ctxbin` skill locally via `agents install`.
 
@@ -51,12 +50,10 @@ or install this bundled `ctxbin` skill locally via `agents install`.
 
 | Command | Purpose |
 | --- | --- |
-| `ctx save/load/list/delete` | Store and retrieve branch handoff context (`ctx` hash) |
-| `branch set/done/load/list/delete/flush` | Track branch purpose, active/done status, and pending hook drafts (`branch` hash) |
+| `ctx save/load/list/delete` | Store and retrieve branch context |
 | `agent save/load/list/delete` | Manage remote agent Markdown |
 | `skill save/load/list/delete` | Manage remote Markdown, directory bundles, and GitHub references |
-| `agents install` | Install this bundled `ctxbin` skill locally into Claude Code, Codex, or Antigravity (no remote store needed) |
-| `hook install/uninstall` | Install/remove first-commit (`post-commit`) and flush (`pre-push`) Git hooks |
+| `agents install [--ext branch]` | Install bundled `ctxbin` skill locally (add `--ext branch` for optional branch tracking skill) |
 | `sync --target claude\|codex\|antigravity\|all` | Install all or explicitly selected remote skills/agents locally |
 | `backup --file <path>` | Export all remote skills/agents as original stored values |
 | `restore --file <path>` | Recover backed-up values into the configured remote store |
@@ -435,38 +432,6 @@ Potential problems, warnings, or things to watch out for.
 - Keep each section concise but informative
 - `# decisions` is most valuable for handoffs; capture the why
 
-## Branch tracking (`branch`)
-Branch metadata is stored in a dedicated Upstash Redis hash `branch` under `{project}/{branch}` — separate from `ctx` handoff documents.
-
-```bash
-# Register or update branch summary (auto-inferred key in git)
-npx ctxbin branch set --desc "Fix scroll event listener memory leak" --by claude
-
-# Mark branch completed (NEVER deletes git branch, branch record, or ctx)
-npx ctxbin branch done --desc "Scroll listener cleanup merged and verified" --by claude
-
-# List tracked branches for the current project (or --all / --status done / --json)
-npx ctxbin branch list
-npx ctxbin branch list --status done
-npx ctxbin branch list --all --json
-
-# Inspect one branch record
-npx ctxbin branch load
-
-# Explicitly remove a tracked branch entry (add --with-ctx to also delete matching ctx)
-npx ctxbin branch delete my-project/feat/scroll
-npx ctxbin branch delete my-project/feat/scroll --with-ctx
-
-# Manually flush local pending hook drafts to Upstash (create-if-absent)
-npx ctxbin branch flush
-```
-
-### Agent rules for branch tracking (local and cloud)
-1. **When starting work on a feature branch (or after first commit)**: record a concise one-line goal with `ctxbin branch set --desc "<summary>" --by <agent>`.
-2. **When the user asks to mark work done**: run `ctxbin branch done --desc "<final summary>" --by <agent>`. **Never** auto-delete the git branch, `branch` entry, or `ctx` entry unless the user explicitly selects which completed branches to delete.
-3. **When asked to list branches**: run `ctxbin branch list` (or `--status done` / `--all`).
-4. **When `[auto]` appears in `branch list` or `CTXBIN_WARN` appears on `branch done`**: those descriptions came from a git hook draft; inspect the branch changes or context and refine them with `--desc "<summary>"`.
-
 ## Install bundled ctxbin skill locally (`agents install`)
 Install this bundled `ctxbin` skill directly into Claude Code, Codex, or Antigravity without Upstash credentials or network access:
 
@@ -475,32 +440,18 @@ npx ctxbin agents install --dry-run
 npx ctxbin agents install
 npx ctxbin agents install --target all
 npx ctxbin agents install --local
-npx ctxbin agents install --target claude --force
+# Optional: also install the branch-tracking extension skill (`ctxbin-branch`)
+npx ctxbin agents install --ext branch
 ```
 
+- Default `agents install` installs only the core `ctxbin` skill (context handoff, skills/agents, sync, backup/restore).
+- Pass `--ext branch` (or `--ext all`) to also install the optional `ctxbin-branch` extension skill for tracking active/completed branches (`ctxbin branch`) and optional per-repo Git hooks (`ctxbin hook`).
 - When `--target` is omitted, `agents install` auto-detects installed clients in `$HOME` (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
-- `--local` installs into project workspace paths (`.claude/skills` and deduplicated `.agents/skills`).
 - Bundled installs are tracked in `.ctxbin-bundled.json` (separate from `.ctxbin-sync.json`), so `ctxbin sync --prune` never deletes them.
 
-## First-commit Git hooks (`hook`)
-Automatically record feature branches on their first commit — including manual commits and sandboxed agent commits:
-
-```bash
-npx ctxbin hook install --dry-run
-npx ctxbin hook install
-npx ctxbin hook uninstall
-```
-
-- Installs a clearly delimited managed block in repository `post-commit` and `pre-push` hooks (respecting worktrees and custom `core.hooksPath` like `.husky`, preserving existing hooks).
-- Skips protected branches (`main`, `master`, `develop`), detached `HEAD`, in-progress merge/rebase/cherry-pick, and subsequent commits on already-initialized branches.
-- Always writes a local pending record to `<git-common-dir>/ctxbin-pending/` first, then attempts a fast non-blocking remote flush. Inside network-disabled sandboxes (e.g., Codex) or offline environments, commits still succeed immediately and pending entries flush automatically on `pre-push` or the next remote `ctxbin branch` command using create-if-absent semantics.
-
-## Storage Model
-- `ctx`: branch handoff documents (`{project}/{branch}`).
-- `branch`: lightweight JSON branch tracking records (`{project}/{branch}`).
-- `agent` / `skill`: reusable agent rules and skills.
+## Storage Model (ctx)
+Context is stored in Upstash Redis hash `ctx` under field `{project}/{branch}`.
 
 ## Do Not
 - Do not store secrets.
 - Do not overwrite useful context with trivial messages.
-- Do not auto-delete git branches or `branch`/`ctx` entries on `branch done`.

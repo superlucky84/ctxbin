@@ -30,7 +30,12 @@ import {
   validateBranchKey,
   type BranchStatus,
 } from "./branch";
-import { installBundledAgentSkill, type AgentsInstallOptions } from "./agents-install";
+import {
+  BUNDLED_EXTENSIONS,
+  installBundledAgentSkill,
+  resolveBundledExtensions,
+  type AgentsInstallOptions,
+} from "./agents-install";
 import { installHooks, uninstallHooks, runPostCommitHook, runPrePushHook } from "./hook";
 
 type CliOptions = {
@@ -80,6 +85,7 @@ async function main(): Promise<void> {
         "no-flush": { type: "boolean" },
         "with-ctx": { type: "boolean" },
         local: { type: "boolean" },
+        ext: { type: "string", multiple: true },
       },
       allowPositionals: true,
     }));
@@ -98,7 +104,7 @@ async function main(): Promise<void> {
 
   const syncFlags = ["target", "dry-run", "prune", "force", "skills-dir", "agents-dir", "skill", "agent"];
   const branchOnlyFlags = ["desc", "status", "all", "project", "json", "no-flush", "with-ctx"];
-  const agentsOnlyFlags = ["local"];
+  const agentsOnlyFlags = ["local", "ext"];
 
   if (resource === "agents") {
     await handleAgentsCli(command, keyArg, extra, values);
@@ -697,19 +703,31 @@ async function handleAgentsCli(
   if (keyArg || extra.length > 0) {
     return fail("INVALID_INPUT", "agents install does not accept positional arguments");
   }
-  const allowed = ["target", "dry-run", "force", "local", "skills-dir"];
+  const allowed = ["target", "dry-run", "force", "local", "skills-dir", "ext"];
   const unexpected = Object.keys(values).filter((flag) => !allowed.includes(flag));
   if (unexpected.length) {
     return fail("INVALID_INPUT", `agents install does not accept --${unexpected[0]}`);
   }
 
+  const extKeys = resolveBundledExtensions(values.ext as string[] | undefined);
   const skillContent = await loadBundledSkill();
   if (!skillContent) {
     return fail("IO", "bundled skill not found");
   }
 
+  const extraSkills: Array<{ name: string; content: string }> = [];
+  for (const extKey of extKeys) {
+    const skillName = BUNDLED_EXTENSIONS[extKey];
+    const content = await loadBundledSkillByName(skillName);
+    if (!content) {
+      return fail("IO", `bundled extension skill not found: ${skillName}`);
+    }
+    extraSkills.push({ name: skillName, content });
+  }
+
   const actions = await installBundledAgentSkill({
     skillContent,
+    extraSkills,
     target: values.target as AgentsInstallOptions["target"],
     local: Boolean(values.local),
     skillsDir: values["skills-dir"] as string | undefined,
@@ -789,13 +807,17 @@ main().catch((err) => {
   process.exit(1);
 });
 
-async function loadBundledSkill(): Promise<string | null> {
+async function loadBundledSkillByName(name: string): Promise<string | null> {
   try {
-    const bundled = path.resolve(__dirname, "skills", "ctxbin", "SKILL.md");
+    const bundled = path.resolve(__dirname, "skills", name, "SKILL.md");
     return await fs.readFile(bundled, "utf8");
   } catch {
     return null;
   }
+}
+
+async function loadBundledSkill(): Promise<string | null> {
+  return loadBundledSkillByName("ctxbin");
 }
 
 function getVersion(): string {

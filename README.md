@@ -44,16 +44,15 @@ See the [sync command guide](https://superlucky84.github.io/ctxbin/#/commands/sy
 
 ## Features
 - Branch-scoped `ctx` keys (auto-inferred from git repo + branch)
-- Dedicated `branch` tracking (`branch set/done/list/load/delete/flush`) with one-line summaries and active/done status (no auto-delete)
-- Global bundled `ctxbin` skill installer (`agents install`) for Claude Code, Codex, and Antigravity (no remote store required)
-- First-commit Git hooks (`hook install/uninstall`) with sandbox/offline `.git/ctxbin-pending/` outbox and automatic flush
 - `agent` and `skill` storage for reusable prompts and workflows
 - `skillpack`: tar.gz + Base64 directory bundles (deterministic)
 - `skillref`: GitHub directory reference (default branch or pinned commit)
 - `list` command with type mapping (`--value`, `--dir`, `--url`)
+- Global bundled `ctxbin` skill installer (`agents install`) for Claude Code, Codex, and Antigravity (no remote store required)
 - Remote-to-local skill/agent installation for Claude Code, Codex, and Antigravity (`sync`)
 - Select individual remote skills/agents with repeatable `--skill` / `--agent` flags
 - Original-value skill/agent backup and remote recovery (`backup` / `restore`)
+- Optional branch tracking extension (`agents install --ext branch`, `branch set/done/list/delete`, and opt-in per-repo `hook install`)
 
 ## Companion Project: ctxloc
 - `ctxbin` is the remote-storage-oriented CLI.
@@ -121,33 +120,13 @@ npx ctxbin ctx load my-project/main --raw
 `--raw` is intended for sync/migration tooling. It prints a warning by default.
 For automation, suppress this warning with `CTXBIN_SUPPRESS_RAW_WARN=1`.
 
-### branch (dedicated branch status & summary tracker)
-```bash
-npx ctxbin branch set --desc "Fix scroll event listener memory leak" --by claude
-npx ctxbin branch done --desc "Scroll leak fix verified" --by claude
-npx ctxbin branch list
-npx ctxbin branch list --status done
-npx ctxbin branch list --all --json
-npx ctxbin branch delete my-project/feat/scroll --with-ctx
-```
-
-> `branch done` only marks a branch as completed — it never deletes git branches or `branch`/`ctx` keys automatically.
-
 ### Install bundled ctxbin skill globally (`agents install`)
-Install the bundled `ctxbin` skill (`ctxbin help`) into Claude Code, Codex, and Antigravity without Upstash credentials:
+Install the bundled core `ctxbin` skill (`ctxbin help`) into Claude Code, Codex, and Antigravity without Upstash credentials:
 ```bash
 npx ctxbin agents install --dry-run
 npx ctxbin agents install
 npx ctxbin agents install --target all
 npx ctxbin agents install --local
-```
-
-### First-commit Git hooks (`hook`)
-Automatically record new working branches on their first commit (sandbox/offline safe via `.git/ctxbin-pending/`):
-```bash
-npx ctxbin hook install --dry-run
-npx ctxbin hook install
-npx ctxbin hook uninstall
 ```
 
 ### agent (string-only)
@@ -361,6 +340,41 @@ the store during recovery and inspect its state before retrying after an error.
 
 See [backup design](docs/backup-restore/DESIGN.md) and
 [recovery checks](docs/backup-restore/MANUAL_TEST_CHECKLIST.md).
+
+## Optional: Branch tracking
+
+Branch tracking is completely opt-in and stored in a dedicated Redis hash (`branch`), separate from `ctx` handoff documents. Default `ctxbin agents install` installs only the core `ctxbin` skill without branch-tracking rules.
+
+To opt in with the bundled `ctxbin-branch` extension skill:
+```bash
+npx ctxbin agents install --ext branch --dry-run
+npx ctxbin agents install --ext branch
+```
+
+Track active and completed working branches manually or through your agent:
+```bash
+npx ctxbin branch set --desc "Fix scroll event listener memory leak" --by claude
+npx ctxbin branch done --desc "Scroll leak fix verified" --by claude
+npx ctxbin branch list
+npx ctxbin branch list --status done
+npx ctxbin branch list --all --json
+npx ctxbin branch delete my-project/feat/scroll --with-ctx
+```
+
+> `branch done` only marks a branch as completed — it never deletes git branches or `branch`/`ctx` keys automatically.
+
+### Optional per-repo Git hooks (`hook`)
+Only if you also want manual or sandboxed first commits to be recorded automatically in a specific repository (using a sandbox/offline-safe `.git/ctxbin-pending/` outbox):
+```bash
+npx ctxbin hook install --dry-run
+npx ctxbin hook install
+npx ctxbin hook uninstall
+```
+
+Hooks are never installed by `agents install`, preserve existing shell hooks and Husky v9 `.husky/` hooks, and refuse non-shell hooks or external/global `core.hooksPath`.
+
+See [branch tracking design](docs/branch-tracking/DESIGN.md) and
+[manual checks](docs/branch-tracking/MANUAL_TEST_CHECKLIST.md).
 
 ## Built-in guidance
 Print the bundled ctxbin usage guide:

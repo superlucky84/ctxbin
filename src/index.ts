@@ -53,11 +53,18 @@ export type { GitContext } from "./git";
 export {
   BUNDLED_SKILL_NAME,
   BUNDLED_MANIFEST,
+  BUNDLED_EXTENSIONS,
   AGENTS_TARGET_ERROR,
+  resolveBundledExtensions,
   detectInstalledClients,
   installBundledAgentSkill,
 } from "./agents-install";
-export type { AgentsInstallOptions, AgentsInstallAction } from "./agents-install";
+export type {
+  BundledExtension,
+  BundledSkillEntry,
+  AgentsInstallOptions,
+  AgentsInstallAction,
+} from "./agents-install";
 export {
   HOOK_BLOCK_START,
   HOOK_BLOCK_END,

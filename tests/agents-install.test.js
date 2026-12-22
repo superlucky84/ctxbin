@@ -282,3 +282,82 @@ test("hardening: agents install rejects symlinks, transfers remote-synced owners
     await fs.rm(home, { recursive: true, force: true });
   }
 });
+
+test("agents install separates core ctxbin skill from optional --ext branch extension", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-agents-ext-home-"));
+  try {
+    await fs.mkdir(path.join(home, ".claude"), { recursive: true });
+    const env = {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      CTXBIN_STORE_URL: "",
+      CTXBIN_STORE_TOKEN: "",
+    };
+
+    // 1. Default install writes ONLY core ctxbin skill (no ctxbin-branch, no branch-tracking agent rules)
+    const coreRes = await runCli(["agents", "install"], { env });
+    assert.equal(coreRes.status, 0, coreRes.stderr);
+    assert.match(coreRes.stdout, /^create\tclaude\tskill\tctxbin\t/m);
+    assert.doesNotMatch(coreRes.stdout, /ctxbin-branch/);
+
+    const coreSkillPath = path.join(home, ".claude", "skills", "ctxbin", "SKILL.md");
+    const branchSkillPath = path.join(home, ".claude", "skills", "ctxbin-branch", "SKILL.md");
+    const coreContent = await fs.readFile(coreSkillPath, "utf8");
+    assert.match(coreContent, /name: ctxbin/);
+    assert.doesNotMatch(coreContent, /### Agent rules for branch tracking/);
+    await assert.rejects(() => fs.stat(branchSkillPath));
+
+    // 2. Preview with --ext branch shows ctxbin unchanged + ctxbin-branch create
+    const extPreview = await runCli(["agents", "install", "--ext", "branch", "--dry-run"], { env });
+    assert.equal(extPreview.status, 0, extPreview.stderr);
+    assert.match(extPreview.stdout, /^dry-run\tunchanged\tclaude\tskill\tctxbin\t/m);
+    assert.match(extPreview.stdout, /^dry-run\tcreate\tclaude\tskill\tctxbin-branch\t/m);
+    await assert.rejects(() => fs.stat(branchSkillPath));
+
+    // 3. Apply --ext branch installs ctxbin-branch alongside core ctxbin and tracks both in .ctxbin-bundled.json
+    const extApply = await runCli(["agents", "install", "--ext", "branch"], { env });
+    assert.equal(extApply.status, 0, extApply.stderr);
+    assert.match(extApply.stdout, /^unchanged\tclaude\tskill\tctxbin\t/m);
+    assert.match(extApply.stdout, /^create\tclaude\tskill\tctxbin-branch\t/m);
+
+    const branchContent = await fs.readFile(branchSkillPath, "utf8");
+    assert.match(branchContent, /name: ctxbin-branch/);
+    assert.match(branchContent, /ctxbin branch set/);
+    assert.match(branchContent, /ctxbin branch done/);
+
+    const manifest = JSON.parse(
+      await fs.readFile(path.join(home, ".claude", "skills", BUNDLED_MANIFEST), "utf8")
+    );
+    assert.ok(manifest.items.ctxbin);
+    assert.ok(manifest.items["ctxbin-branch"]);
+
+    // 4. --ext all is idempotent once branch is already installed
+    const extAll = await runCli(["agents", "install", "--ext", "all"], { env });
+    assert.equal(extAll.status, 0, extAll.stderr);
+    assert.match(extAll.stdout, /^unchanged\tclaude\tskill\tctxbin\t/m);
+    assert.match(extAll.stdout, /^unchanged\tclaude\tskill\tctxbin-branch\t/m);
+
+    // 5. sync --prune preserves both bundled ctxbin and ctxbin-branch
+    const store = createMemoryStore();
+    await syncResources(store, {
+      target: "claude",
+      home,
+      sourceId: syncSourceId("https://example.upstash.io"),
+      prune: true,
+    });
+    assert.ok(await fs.readFile(coreSkillPath, "utf8"));
+    assert.ok(await fs.readFile(branchSkillPath, "utf8"));
+
+    // 6. Unknown --ext and foreign --ext fail cleanly before config
+    const badExt = await runCli(["agents", "install", "--ext", "unknown"], { env });
+    assert.equal(badExt.status, 1);
+    assert.match(badExt.stderr, /unknown --ext extension/);
+
+    const foreignExt = await runCli(["ctx", "list", "--ext", "branch"], { env });
+    assert.equal(foreignExt.status, 1);
+    assert.match(foreignExt.stderr, /--ext is only valid for agents install/);
+  } finally {
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});

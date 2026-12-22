@@ -3,17 +3,29 @@ import path from "node:path";
 import os from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { fail } from "./errors";
-import { isSyncTarget, SYNC_TARGETS, type SyncTarget } from "./install-format";
+import { isSyncTarget, validateInstallName, SYNC_TARGETS, type SyncTarget } from "./install-format";
 import { canonicalDirectory } from "./sync-files";
 
 export const BUNDLED_SKILL_NAME = "ctxbin";
 export const BUNDLED_MANIFEST = ".ctxbin-bundled.json";
 const SYNC_MANIFEST = ".ctxbin-sync.json";
 
+export const BUNDLED_EXTENSIONS = {
+  branch: "ctxbin-branch",
+} as const;
+
+export type BundledExtension = keyof typeof BUNDLED_EXTENSIONS;
+
 export const AGENTS_TARGET_ERROR = "agents install --target must be claude, codex, antigravity, or all";
+
+export interface BundledSkillEntry {
+  name: string;
+  content: string;
+}
 
 export interface AgentsInstallOptions {
   skillContent: string;
+  extraSkills?: BundledSkillEntry[];
   target?: SyncTarget | "all";
   home?: string;
   cwd?: string;
@@ -47,6 +59,31 @@ const DETECT_DIRS: Readonly<Record<SyncTarget, string[][]>> = {
   codex: [[".codex"], [".agents"]],
   antigravity: [[".gemini", "config"], [".gemini", "antigravity"], [".gemini", "antigravity-cli"]],
 };
+
+export function resolveBundledExtensions(rawExts?: string[]): BundledExtension[] {
+  if (!rawExts || rawExts.length === 0) return [];
+  const allKeys = Object.keys(BUNDLED_EXTENSIONS) as BundledExtension[];
+  const selected = new Set<BundledExtension>();
+  for (const raw of rawExts) {
+    const normalized = typeof raw === "string" ? raw.trim() : "";
+    if (!normalized) {
+      return fail("INVALID_INPUT", `--ext must not be empty (expected ${allKeys.join(", ")}, or all)`);
+    }
+    if (normalized === "all") {
+      for (const key of allKeys) selected.add(key);
+      continue;
+    }
+    if (Object.hasOwn(BUNDLED_EXTENSIONS, normalized)) {
+      selected.add(normalized as BundledExtension);
+      continue;
+    }
+    return fail(
+      "INVALID_INPUT",
+      `unknown --ext extension: ${JSON.stringify(raw)} (expected ${allKeys.join(", ")}, or all)`
+    );
+  }
+  return allKeys.filter((key) => selected.has(key));
+}
 
 async function statOrNull(filePath: string) {
   try {
@@ -161,6 +198,20 @@ export async function installBundledAgentSkill(
     return fail("IO", "bundled skill content is empty");
   }
 
+  const skills: Array<{ name: string; content: string; hash: string }> = [
+    { name: BUNDLED_SKILL_NAME, content: opts.skillContent, hash: sha256Hex(opts.skillContent) },
+  ];
+  const seenSkillNames = new Set<string>([BUNDLED_SKILL_NAME]);
+  for (const extra of opts.extraSkills ?? []) {
+    validateInstallName(extra.name);
+    if (!extra.content || !extra.content.trim()) {
+      return fail("IO", `bundled extension skill content is empty: ${extra.name}`);
+    }
+    if (seenSkillNames.has(extra.name)) continue;
+    seenSkillNames.add(extra.name);
+    skills.push({ name: extra.name, content: extra.content, hash: sha256Hex(extra.content) });
+  }
+
   if (opts.target !== undefined && opts.target !== "all" && !isSyncTarget(opts.target)) {
     return fail("INVALID_INPUT", AGENTS_TARGET_ERROR);
   }
@@ -199,16 +250,20 @@ export async function installBundledAgentSkill(
     }
   }
 
-  const desiredHash = sha256Hex(opts.skillContent);
   const seenRoots = new Set<string>();
-  const plans: Array<{
+  const rootPlans: Array<{
     target: SyncTarget;
     rootDir: string;
-    skillDir: string;
-    skillFile: string;
-    action: AgentsInstallAction["action"];
-    remoteSynced: boolean;
     manifest: BundledManifestData;
+    items: Array<{
+      name: string;
+      content: string;
+      hash: string;
+      skillDir: string;
+      skillFile: string;
+      action: AgentsInstallAction["action"];
+      remoteSynced: boolean;
+    }>;
   }> = [];
 
   for (const target of targets) {
@@ -223,77 +278,107 @@ export async function installBundledAgentSkill(
     seenRoots.add(rootDir);
 
     const manifest = await readBundledManifest(rootDir);
-    const remoteSynced = await isTrackedByRemoteSync(rootDir, BUNDLED_SKILL_NAME);
-    const skillDir = path.join(rootDir, BUNDLED_SKILL_NAME);
-    const skillFile = path.join(skillDir, "SKILL.md");
+    const plannedItems: (typeof rootPlans)[number]["items"] = [];
 
-    const dirStat = await statOrNull(skillDir);
-    let action: AgentsInstallAction["action"];
+    for (const skill of skills) {
+      const remoteSynced = await isTrackedByRemoteSync(rootDir, skill.name);
+      const skillDir = path.join(rootDir, skill.name);
+      const skillFile = path.join(skillDir, "SKILL.md");
 
-    if (!dirStat) {
-      action = "create";
-    } else if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-      return fail("INVALID_PATH", `refusing unexpected destination type or symlink: ${skillDir}`);
-    } else {
-      const fileStat = await statOrNull(skillFile);
-      if (!fileStat) {
-        action = "replace-unmanaged";
-      } else if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
-        return fail("INVALID_PATH", `refusing unexpected skill file or symlink: ${skillFile}`);
+      const dirStat = await statOrNull(skillDir);
+      let action: AgentsInstallAction["action"];
+
+      if (!dirStat) {
+        action = "create";
+      } else if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+        return fail("INVALID_PATH", `refusing unexpected destination type or symlink: ${skillDir}`);
       } else {
-        const currentContent = await fs.readFile(skillFile, "utf8");
-        const currentHash = sha256Hex(currentContent);
-        if (currentHash === desiredHash && !remoteSynced) {
-          action = "unchanged";
-        } else if (!remoteSynced && manifest.items[BUNDLED_SKILL_NAME]?.sha256 === currentHash) {
-          action = "replace";
-        } else {
+        const fileStat = await statOrNull(skillFile);
+        if (!fileStat) {
           action = "replace-unmanaged";
+        } else if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+          return fail("INVALID_PATH", `refusing unexpected skill file or symlink: ${skillFile}`);
+        } else {
+          const currentContent = await fs.readFile(skillFile, "utf8");
+          const currentHash = sha256Hex(currentContent);
+          if (currentHash === skill.hash && !remoteSynced) {
+            action = "unchanged";
+          } else if (!remoteSynced && manifest.items[skill.name]?.sha256 === currentHash) {
+            action = "replace";
+          } else {
+            action = "replace-unmanaged";
+          }
         }
       }
+
+      plannedItems.push({
+        name: skill.name,
+        content: skill.content,
+        hash: skill.hash,
+        skillDir,
+        skillFile,
+        action,
+        remoteSynced,
+      });
     }
 
-    plans.push({ target, rootDir, skillDir, skillFile, action, remoteSynced, manifest });
+    rootPlans.push({ target, rootDir, manifest, items: plannedItems });
   }
 
-  const actions: AgentsInstallAction[] = plans.map((p) => ({
-    action: p.action,
-    target: p.target,
-    resource: "skill",
-    name: BUNDLED_SKILL_NAME,
-    path: p.skillDir,
-  }));
+  const actions: AgentsInstallAction[] = [];
+  for (const rootPlan of rootPlans) {
+    for (const item of rootPlan.items) {
+      actions.push({
+        action: item.action,
+        target: rootPlan.target,
+        resource: "skill",
+        name: item.name,
+        path: item.skillDir,
+      });
+    }
+  }
 
   if (opts.dryRun) {
     return actions;
   }
 
-  const unmanaged = plans.filter((p) => p.action === "replace-unmanaged");
+  const unmanaged = rootPlans.flatMap((rp) => rp.items.filter((i) => i.action === "replace-unmanaged"));
   if (unmanaged.length > 0 && !opts.force) {
     return fail(
       "INVALID_INPUT",
-      `unmanaged or modified ${BUNDLED_SKILL_NAME} skill exists at ${unmanaged.map((p) => p.skillDir).join(", ")}; rerun with --force to replace`
+      `unmanaged or modified bundled skill exists at ${unmanaged.map((i) => i.skillDir).join(", ")}; rerun with --force to replace`
     );
   }
 
   const nowIso = new Date().toISOString();
-  for (const plan of plans) {
-    if (plan.action === "unchanged") continue;
-    if (plan.remoteSynced) {
-      // Cleanly take over ownership from remote sync so sync --prune won't delete the bundled skill
-      // and leftover supporting files from a remote skillpack don't linger.
-      await fs.rm(plan.skillDir, { recursive: true, force: true });
-      await removeFromRemoteSyncManifest(plan.rootDir, BUNDLED_SKILL_NAME);
-    }
-    await fs.mkdir(plan.skillDir, { recursive: true });
-    await atomicWriteUtf8(plan.skillFile, opts.skillContent);
+  for (const rootPlan of rootPlans) {
+    let manifestDirty = false;
+    for (const item of rootPlan.items) {
+      if (item.action === "unchanged") continue;
+      if (item.remoteSynced) {
+        await fs.rm(item.skillDir, { recursive: true, force: true });
+        await removeFromRemoteSyncManifest(rootPlan.rootDir, item.name);
+      }
+      await fs.mkdir(item.skillDir, { recursive: true });
+      await atomicWriteUtf8(item.skillFile, item.content);
 
-    plan.manifest.items[BUNDLED_SKILL_NAME] = {
-      sha256: desiredHash,
-      installedAt: nowIso,
-    };
-    const manifestPath = path.join(plan.rootDir, BUNDLED_MANIFEST);
-    await atomicWriteUtf8(manifestPath, JSON.stringify(plan.manifest, null, 2) + "\n");
+      rootPlan.manifest.items[item.name] = {
+        sha256: item.hash,
+        installedAt: nowIso,
+      };
+      manifestDirty = true;
+    }
+
+    if (manifestDirty) {
+      const sortedItems = Object.fromEntries(
+        Object.entries(rootPlan.manifest.items).sort(([a], [b]) => a.localeCompare(b))
+      );
+      const manifestPath = path.join(rootPlan.rootDir, BUNDLED_MANIFEST);
+      await atomicWriteUtf8(
+        manifestPath,
+        JSON.stringify({ version: 1, items: sortedItems }, null, 2) + "\n"
+      );
+    }
   }
 
   return actions;
