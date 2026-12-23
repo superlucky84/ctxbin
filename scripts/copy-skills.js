@@ -11,8 +11,8 @@ const BUNDLED_SKILLS = [
   {
     name: "ctxbin-branch",
     description:
-      "Optional ctxbin extension for tracking active and completed working branches with one-line summaries (ctxbin branch).",
-    shortDescription: "Optional ctxbin branch tracking workflow",
+      "Use right after making the first git commit of a session on any working branch other than main, master, or develop, to register it once with ctxbin branch set. Also use when the user marks a branch done or asks to list or clean up tracked branches.",
+    shortDescription: "Register working branches on first commit; list and complete them",
   },
 ];
 

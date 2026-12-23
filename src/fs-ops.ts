@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { fail } from "./errors";
 import { safeChmod } from "./chmod";
 
@@ -9,6 +10,19 @@ export async function ensureDir(dir: string): Promise<void> {
 
 export function toPosix(p: string): string {
   return p.split(path.sep).join("/");
+}
+
+/** Replace a file through a sibling temp file. `mode` keeps the permissions of the file being replaced. */
+export async function atomicWriteUtf8(filePath: string, content: string, mode?: number): Promise<void> {
+  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await fs.writeFile(tmp, content, { encoding: "utf8", mode });
+    if (mode !== undefined) await safeChmod(tmp, mode);
+    await fs.rename(tmp, filePath);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 export async function copyDirContents(src: string, dest: string): Promise<void> {

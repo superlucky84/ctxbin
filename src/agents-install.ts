@@ -1,8 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
+import { planInstructions, renderInstructionBlock, writeInstructions, type InstructionBlock } from "./agent-instructions";
 import { fail } from "./errors";
+import { atomicWriteUtf8 } from "./fs-ops";
 import { isSyncTarget, validateInstallName, SYNC_TARGETS, type SyncTarget } from "./install-format";
 import { canonicalDirectory } from "./sync-files";
 
@@ -16,6 +18,22 @@ export const BUNDLED_EXTENSIONS = {
 
 export type BundledExtension = keyof typeof BUNDLED_EXTENSIONS;
 
+// Always-loaded reminder per extension. Clients read skill bodies only after a skill is
+// invoked, so rules triggered by the agent's own actions need a line outside the skill.
+const EXTENSION_INSTRUCTIONS: Readonly<Record<BundledExtension, (by: string) => string>> = {
+  branch: (by) =>
+    `After your first git commit of a session on a working branch (not main/master/develop), run \`npx ctxbin branch set --desc "<one-line summary>" --by ${by}\` once. It needs network access; see the \`ctxbin-branch\` skill for details.`,
+};
+
+function instructionBlock(ext: BundledExtension): InstructionBlock {
+  return { name: BUNDLED_EXTENSIONS[ext], render: EXTENSION_INSTRUCTIONS[ext] };
+}
+
+/** Block to paste by hand when the installer does not edit instruction files. */
+export function extensionInstructions(ext: BundledExtension, by: string): string {
+  return renderInstructionBlock(instructionBlock(ext), by);
+}
+
 export const AGENTS_TARGET_ERROR = "agents install --target must be claude, codex, antigravity, or all";
 
 export interface BundledSkillEntry {
@@ -26,6 +44,8 @@ export interface BundledSkillEntry {
 export interface AgentsInstallOptions {
   skillContent: string;
   extraSkills?: BundledSkillEntry[];
+  /** Extensions whose reminder is added to each client's global instruction file. */
+  instructions?: BundledExtension[];
   target?: SyncTarget | "all";
   home?: string;
   cwd?: string;
@@ -33,12 +53,14 @@ export interface AgentsInstallOptions {
   skillsDir?: string;
   dryRun?: boolean;
   force?: boolean;
+  onWarning?: (message: string) => void;
 }
 
 export interface AgentsInstallAction {
-  action: "create" | "replace" | "replace-unmanaged" | "unchanged";
+  /** `update` applies to instructions only: a managed block changed inside an existing file. */
+  action: "create" | "replace" | "replace-unmanaged" | "update" | "unchanged";
   target: SyncTarget;
-  resource: "skill";
+  resource: "skill" | "instructions";
   name: string;
   path: string;
 }
@@ -96,17 +118,6 @@ async function statOrNull(filePath: string) {
 
 function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
-}
-
-async function atomicWriteUtf8(filePath: string, content: string): Promise<void> {
-  const tmp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    await fs.writeFile(tmp, content, "utf8");
-    await fs.rename(tmp, filePath);
-  } catch (err) {
-    await fs.unlink(tmp).catch(() => {});
-    throw err;
-  }
 }
 
 export async function detectInstalledClients(home: string = os.homedir()): Promise<SyncTarget[]> {
@@ -230,6 +241,10 @@ export async function installBundledAgentSkill(
     }
   }
 
+  if (opts.instructions?.length && (opts.local || opts.skillsDir !== undefined)) {
+    return fail("INVALID_INPUT", "instruction files are only updated for global installs");
+  }
+
   const home = opts.home ?? os.homedir();
   const cwd = opts.cwd ?? process.cwd();
 
@@ -338,6 +353,12 @@ export async function installBundledAgentSkill(
     }
   }
 
+  const instructions = await planInstructions((opts.instructions ?? []).map(instructionBlock), targets, home);
+  for (const plan of instructions.plans) {
+    actions.push({ action: plan.action, target: plan.target, resource: "instructions", name: plan.name, path: plan.path });
+  }
+  for (const message of instructions.warnings) opts.onWarning?.(message);
+
   if (opts.dryRun) {
     return actions;
   }
@@ -380,6 +401,8 @@ export async function installBundledAgentSkill(
       );
     }
   }
+
+  await writeInstructions(instructions.writes);
 
   return actions;
 }

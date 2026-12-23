@@ -47,6 +47,7 @@ export {
   BUNDLED_MANIFEST,
   BUNDLED_EXTENSIONS,
   AGENTS_TARGET_ERROR,
+  extensionInstructions,
   resolveBundledExtensions,
   detectInstalledClients,
   installBundledAgentSkill,
