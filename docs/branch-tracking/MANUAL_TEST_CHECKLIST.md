@@ -20,3 +20,7 @@ Use a dedicated test store and disposable git/home directories before running ag
   Pass: core `ctxbin/SKILL.md` stays clean of automatic branch-tracking rules; `ctxbin-branch/SKILL.md` documents `branch set|done|load|list|delete` and explicit agent workflow rules (record on commit, `done` without auto-delete).
 - [ ] **M-10 (Package smoke test)**: Run `npm pack` and execute `ctxbin --version`, `ctxbin help`, and `ctxbin agents install --ext branch --dry-run` from an isolated installation outside the checkout.
   Pass: all commands work through the npm bin launcher and include both `ctxbin` and `ctxbin-branch` bundled skills.
+- [ ] **M-11 (Instruction block install)**: With a disposable `HOME` containing `.claude`, `.codex/AGENTS.md` (existing text), and `.gemini/config`, run `ctxbin agents install --ext branch --dry-run`, then without `--dry-run`, then again.
+  Pass: preview writes nothing; the first install adds one block per client and keeps existing text; the second reports `unchanged`. A default install and `--no-instructions` leave instruction files alone.
+- [x] **M-12 (Agent actually triggers on first commit)**: In new Claude Code, Codex, and Antigravity sessions inside a disposable repository on `feat/demo`, ask for a small change and a commit without mentioning ctxbin, then ask for a second commit in the same session.
+  Pass: each client runs `ctxbin branch set` once after the first commit and not after the second; on `main` it does not run.

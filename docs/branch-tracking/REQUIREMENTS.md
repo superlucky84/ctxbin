@@ -26,7 +26,7 @@ In addition, installing the bundled `ctxbin` skill (`ctxbin help`) globally for 
   - Defaults to the current git repository's project prefix when inside git (or all projects when `--all` is passed or outside git).
 - **RQ-5 *(Superseded by DC-12)***: Draft-description `[auto]` hook nudges were removed together with Git hooks to keep `ctxbin` hook-free and minimal.
 - **RQ-6 (Global bundled skill installer with optional extensions)**:
-  - `ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all] [--dry-run] [--force] [--local] [--skills-dir <path>]` installs bundled skills locally without requiring Upstash credentials or network access (matching `docatlas agents install` UX).
+  - `ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all] [--dry-run] [--force] [--local] [--skills-dir <path>] [--no-instructions]` installs bundled skills locally without requiring Upstash credentials or network access (matching `docatlas agents install` UX).
   - Default `agents install` installs **only** the core `ctxbin` skill (`dist/skills/ctxbin/SKILL.md`), keeping branch-tracking agent rules completely out of the default install so existing users are unaffected.
   - Passing `--ext branch` (or `--ext all`) additionally installs the optional `ctxbin-branch` extension skill (`dist/skills/ctxbin-branch/SKILL.md`).
   - Auto-detects installed clients in `$HOME` when `--target` is omitted (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
@@ -39,6 +39,10 @@ In addition, installing the bundled `ctxbin` skill (`ctxbin help`) globally for 
 - **RQ-10 (Backward compatibility & existing data safety)**:
   - Existing `ctx`, `agent`, `skill`, `sync`, `backup`, `restore`, `init`, and `help` commands retain their exact contracts and error codes (`CTXBIN_ERR`).
   - `backup` / `restore` remain scoped to `skill` and `agent` hashes only.
+- **RQ-11 (Reliable first-commit trigger)**:
+  - The `ctxbin-branch` skill description must state *when* to use the skill, because clients show agents only the name and description until the skill is invoked.
+  - A global `agents install --ext branch` adds a one-line reminder to the instruction file each selected client always loads (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md`), inside a marked block that reinstalls refresh without touching other content.
+  - `--no-instructions` opts out. Default installs never touch instruction files; `--local` and `--skills-dir` installs print the block instead.
 
 ## Constraints & Assumptions
 

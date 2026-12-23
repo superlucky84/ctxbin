@@ -2,10 +2,11 @@
 
 ## Architecture Overview
 
-This feature adds two cohesive, zero-side-effect modules built directly on `ctxbin`'s existing primitives (`Store`, `inferCtxKey`, `SYNC_TARGETS`, `canonicalDirectory`, `loadBundledSkill`) without altering `ctx` storage semantics or touching any Git hooks:
+This feature adds three cohesive, zero-side-effect modules built directly on `ctxbin`'s existing primitives (`Store`, `inferCtxKey`, `SYNC_TARGETS`, `canonicalDirectory`, `loadBundledSkill`) without altering `ctx` storage semantics or touching any Git hooks:
 
 1. **`src/branch.ts`** — Dedicated Redis hash `branch` (`branch:{project}/{branch}`), minimal JSON record codec/validator, and lifecycle operations (`set`, `done`, `load`, `list`, `delete`).
 2. **`src/agents-install.ts`** — Local-only installer (`ctxbin agents install [--ext branch|all]`) for bundled `ctxbin` core and optional extension skills across Claude Code, Codex, and Antigravity (auto-detected home directories, explicit `--target`, or `--local`).
+3. **`src/agent-instructions.ts`** — Plans and writes the marked reminder block in each client's global instruction file for `--ext` installs.
 
 ---
 
@@ -78,7 +79,7 @@ ctxbin branch delete [key] [--with-ctx]
 ### 2. `ctxbin agents install`
 
 ```sh
-ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all] [--dry-run] [--force] [--local] [--skills-dir <path>]
+ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all] [--dry-run] [--force] [--local] [--skills-dir <path>] [--no-instructions]
 ```
 
 - Purely local: reads bundled `dist/skills/ctxbin/SKILL.md` (and selected extension skills such as `dist/skills/ctxbin-branch/SKILL.md`) without calling `loadConfig()` or Redis.
@@ -107,7 +108,15 @@ ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all]
     - Tracked in `.ctxbin-bundled.json` with matching previous hash -> `replace`
     - User-modified, untracked, or tracked in `.ctxbin-sync.json` -> `replace-unmanaged` in `--dry-run`, refused with `INVALID_INPUT` unless `--force` is passed.
     - When `--force` replaces a remote-synced entry, cleans that skill directory and removes its name from `.ctxbin-sync.json` so ownership cleanly transfers to `.ctxbin-bundled.json`.
-  - Output: tab-separated `[dry-run\t]<action>\t<target>\tskill\t<name>\t<path>`.
+  - Output: tab-separated `[dry-run\t]<action>\t<target>\t<skill|instructions>\t<name>\t<path>`.
+- Instruction files (`--ext`, global installs only):
+  - Files: `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md`. Antigravity uses the `config` path because `~/.gemini/GEMINI.md` is shared with Gemini CLI.
+  - Block: `<!-- ctxbin-branch:start -->` ... `<!-- ctxbin-branch:end -->`. Missing block -> appended; existing block -> replaced in place. Bytes outside the markers, line endings, BOM, and file mode are preserved.
+  - Actions: `create` (new file), `update` (block added or changed in an existing file), `unchanged`.
+  - All files are read and checked before any skill or instruction write. Malformed/duplicate markers and invalid UTF-8 fail with `INVALID_INPUT`; dangling symlinks and non-files fail with `INVALID_PATH`.
+  - Symlinked files are edited at their real path. When clients share one real file, it gets one block whose `--by` lists every sharing client.
+  - A non-empty `~/.codex/AGENTS.override.md` emits `CTXBIN_WARN`, because Codex then ignores `AGENTS.md`.
+  - `--local` / `--skills-dir`: no edits; the block is printed to stderr as `CTXBIN_NOTE`.
 
 ---
 
@@ -125,3 +134,4 @@ ctxbin agents install [--target claude|codex|antigravity|all] [--ext branch|all]
 - [x] **DC-10 (CLI flag isolation)**: Keep flag validation strict per command group (`branch`, `agents`, `sync`, `backup`, `restore`, `ctx`/`agent`/`skill`) so foreign flags fail immediately with `CTXBIN_ERR INVALID_INPUT` before touching config or network. Rationale: matches existing `ctxbin` CLI determinism.
 - [x] **DC-11 (Opt-in `--ext branch` extension skill split)**: Exclude branch-tracking agent rules from core `skills/ctxbin/SKILL.md` and bundle them as a separate optional extension skill `skills/ctxbin-branch/SKILL.md` installed only when the user passes `--ext branch` (or `--ext all`). Rationale: existing open-source `ctxbin` users running `ctxbin help` or `ctxbin agents install` should never have agents unsolicitedly writing to a `branch` Redis hash.
 - [x] **DC-12 (Hook-free, untracked-free minimal scope)**: Remove `ctxbin hook`, `.git/ctxbin-pending/` outbox, `branch flush`, and local untracked branch scanning. Rationale: Git hooks introduce substantial cross-platform/Husky/non-shell maintenance risk and violate `ctxbin`'s minimal CLI philosophy, while untracked local branch dumps add noise; agent commit-driven tracking via `--ext branch` matches the user's real workflow cleanly with zero Git mutation.
+- [x] **DC-13 (Managed reminder in global instruction files)**: `--ext branch` edits always-loaded instruction files by default, with `--no-instructions` to opt out. Rationale: after `1.7.0`, a Claude Code session committed on a working branch with the skill listed but never invoked it. The trigger is the agent's own commit rather than a user request, so a description alone is a weak signal. `--ext branch` is already explicit opt-in, and edits stay inside marked blocks. Workspace files are excluded because they are usually committed and apply to the whole team. Client lifecycle hooks were not chosen because Antigravity's `PostToolUse` hook can only replace a tool result, not add a reminder.
