@@ -312,8 +312,8 @@ Files:
 
 ## Handoff
 
-- Done: Phases 1–12 released as `ctxbin@1.7.0`. Phase 13 (PR #10) released as `ctxbin@1.8.0`. Phase 14 is implemented on `feat/branch-set-on-push` and not released.
-- Next: Release Phase 14, then run M-14. Existing `--ext branch` users must rerun `ctxbin agents install --ext branch` after upgrading.
+- Done: Phases 1–12 released as `ctxbin@1.7.0`. Phase 13 (PR #10) released as `ctxbin@1.8.0`. Phase 14 ships in `ctxbin@1.9.0`.
+- Next: Run M-14 in a cloud session. Existing `--ext branch` users must rerun `ctxbin agents install --ext branch` after upgrading.
 - Blockers: none.
 - Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`).
 
