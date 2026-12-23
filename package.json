@@ -1,6 +1,6 @@
 {
   "name": "ctxbin",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Minimal deterministic CLI to store/load context, agents, and skills via Redis hashes and install remote skills/agents into Claude Code, Codex, and Antigravity",
   "author": "superlucky84",
   "license": "MIT",
