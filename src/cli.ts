@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { formatError, fail } from "./errors";
 import { loadConfig, writeConfig } from "./config";
 import { createStore } from "./store";
-import { inferCtxKey, tryGetGitContext } from "./git";
+import { branchKeyFor, inferCtxKey, tryGetGitContext } from "./git";
 import { extractSkillpackToDir } from "./skillpack";
 import { loadSkillrefToDir } from "./skillref";
 import { detectSkillValueType } from "./value";
@@ -616,10 +616,7 @@ async function handleBranchCli(
     if (!gitCtx) {
       return fail("NOT_IN_GIT", "not inside a git repository");
     }
-    if (gitCtx.detached) {
-      return fail("INVALID_INPUT", "cannot infer branch key on detached HEAD; pass an explicit <project>/<branch> key");
-    }
-    key = `${gitCtx.project}/${gitCtx.branch}`;
+    key = await branchKeyFor(gitCtx);
   }
   const config = await loadConfig();
   const store = createStore(config.url, config.token);

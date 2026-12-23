@@ -11,8 +11,8 @@ const BUNDLED_SKILLS = [
   {
     name: "ctxbin-branch",
     description:
-      "Use right after making the first git commit of a session on any working branch other than main, master, or develop, to register it once with ctxbin branch set. Also use when the user marks a branch done or asks to list or clean up tracked branches.",
-    shortDescription: "Register working branches on first commit; list and complete them",
+      "Use right after the first successful git push of a session to any working branch other than main, master, or develop, to register it once with ctxbin branch set. Also use when the user marks a branch done or asks to list or clean up tracked branches.",
+    shortDescription: "Register working branches on first push; list and complete them",
   },
 ];
 

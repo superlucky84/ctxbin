@@ -6,6 +6,12 @@ import { fail } from "./errors";
 
 const execFileAsync = promisify(execFile);
 
+// Shared branches that a working branch may track or start from. `HEAD` covers `origin/HEAD`.
+const SHARED_BRANCHES = new Set(["main", "master", "develop", "HEAD"]);
+
+// Untranslated reflog message Git writes when a push from this clone moves a remote-tracking ref.
+const PUSH_REFLOG = "update by push";
+
 export interface GitContext {
   root: string;
   project: string;
@@ -80,10 +86,61 @@ export async function inferCtxKey(cwd?: string): Promise<string> {
   return `${ctx.project}/${ctx.branch}`;
 }
 
-export async function inferBranchKey(cwd?: string): Promise<string> {
-  const ctx = await getGitContext(cwd);
+/**
+ * Name the current branch has on the remote. Cloud agents often work on a placeholder local
+ * branch and push it as `HEAD:<name>`. Falls back to the local name unless a push from this
+ * clone shows another one, because an upstream alone proves nothing: `git checkout -b topic
+ * origin/parent` also sets it, and using it would overwrite the parent's record.
+ */
+async function pushedBranchName({ root, branch }: GitContext): Promise<string> {
+  const lines = async (...args: string[]) =>
+    (await git(args, root).catch(() => "")).split("\n").filter(Boolean);
+  const pushedHere = async (ref: string) =>
+    (await lines("log", "-g", "--format=%gs", ref, "--")).includes(PUSH_REFLOG);
+  // A name that is also another local branch belongs to that branch, not this one.
+  const claimable = async (name: string) =>
+    !SHARED_BRANCHES.has(name) &&
+    (await lines("rev-parse", "--verify", "--quiet", `refs/heads/${name}`)).length === 0;
+
+  for (const ref of await lines("for-each-ref", "--format=%(refname)", `refs/remotes/*/${branch}`)) {
+    if (await pushedHere(ref)) return branch;
+  }
+
+  // Read from config: single-branch clones have no tracking ref for the pushed branch.
+  const [remote] = await lines("config", `branch.${branch}.remote`);
+  const [merge] = await lines("config", `branch.${branch}.merge`);
+  if (remote && remote !== "." && merge?.startsWith("refs/heads/")) {
+    const upstream = merge.slice("refs/heads/".length);
+    if (upstream === branch && !SHARED_BRANCHES.has(branch)) return branch;
+    if (upstream !== branch && (await claimable(upstream))) {
+      const [ref] = await lines("for-each-ref", "--format=%(refname)", `refs/remotes/${remote}/${upstream}`);
+      if (!ref || (await pushedHere(ref))) return upstream;
+    }
+  }
+
+  // No usable upstream: look for the one remote branch this clone just moved to HEAD. A tip
+  // committed on this branch can only be there because it was pushed. That still holds when a
+  // sandbox blocks `git push` from writing the tracking ref and a later fetch creates it.
+  const [lastMove] = await lines("log", "-g", "-1", "--format=%gs", `refs/heads/${branch}`, "--");
+  const committedHere = lastMove?.startsWith("commit") ?? false;
+  const pushed = new Set<string>();
+  for (const line of await lines(
+    "for-each-ref", "--points-at", "HEAD", "--format=%(refname) %(refname:lstrip=3)", "refs/remotes"
+  )) {
+    const [ref, name] = line.split(" ");
+    if (SHARED_BRANCHES.has(name)) return branch;
+    if ((await claimable(name)) && (committedHere || (await pushedHere(ref)))) pushed.add(name);
+  }
+  return pushed.size === 1 ? [...pushed][0] : branch;
+}
+
+export async function branchKeyFor(ctx: GitContext): Promise<string> {
   if (ctx.detached) {
     return fail("INVALID_INPUT", "cannot infer branch key on detached HEAD; pass an explicit <project>/<branch> key");
   }
-  return `${ctx.project}/${ctx.branch}`;
+  return `${ctx.project}/${await pushedBranchName(ctx)}`;
+}
+
+export async function inferBranchKey(cwd?: string): Promise<string> {
+  return branchKeyFor(await getGitContext(cwd));
 }
