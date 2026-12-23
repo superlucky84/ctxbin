@@ -31,6 +31,7 @@ import {
 } from "./branch";
 import {
   BUNDLED_EXTENSIONS,
+  extensionInstructions,
   installBundledAgentSkill,
   resolveBundledExtensions,
   type AgentsInstallOptions,
@@ -83,6 +84,7 @@ async function main(): Promise<void> {
         "with-ctx": { type: "boolean" },
         local: { type: "boolean" },
         ext: { type: "string", multiple: true },
+        "no-instructions": { type: "boolean" },
       },
       allowPositionals: true,
     }));
@@ -101,7 +103,7 @@ async function main(): Promise<void> {
 
   const syncFlags = ["target", "dry-run", "prune", "force", "skills-dir", "agents-dir", "skill", "agent"];
   const branchOnlyFlags = ["desc", "status", "all", "project", "json", "with-ctx"];
-  const agentsOnlyFlags = ["local", "ext"];
+  const agentsOnlyFlags = ["local", "ext", "no-instructions"];
 
   if (resource === "agents") {
     await handleAgentsCli(command, keyArg, extra, values);
@@ -671,13 +673,16 @@ async function handleAgentsCli(
   if (keyArg || extra.length > 0) {
     return fail("INVALID_INPUT", "agents install does not accept positional arguments");
   }
-  const allowed = ["target", "dry-run", "force", "local", "skills-dir", "ext"];
+  const allowed = ["target", "dry-run", "force", "local", "skills-dir", "ext", "no-instructions"];
   const unexpected = Object.keys(values).filter((flag) => !allowed.includes(flag));
   if (unexpected.length) {
     return fail("INVALID_INPUT", `agents install does not accept --${unexpected[0]}`);
   }
 
   const extKeys = resolveBundledExtensions(values.ext as string[] | undefined);
+  if (values["no-instructions"] && extKeys.length === 0) {
+    return fail("INVALID_INPUT", "--no-instructions requires --ext");
+  }
   const skillContent = await loadBundledSkill();
   if (!skillContent) {
     return fail("IO", "bundled skill not found");
@@ -693,19 +698,33 @@ async function handleAgentsCli(
     extraSkills.push({ name: skillName, content });
   }
 
+  // Workspace instruction files are usually committed and shared, and a custom skills
+  // directory has no known instruction file, so those installs only print the block.
+  const wantsInstructions = extKeys.length > 0 && !values["no-instructions"];
+  const globalInstall = !values.local && values["skills-dir"] === undefined;
+
   const actions = await installBundledAgentSkill({
     skillContent,
     extraSkills,
+    instructions: wantsInstructions && globalInstall ? extKeys : [],
     target: values.target as AgentsInstallOptions["target"],
     local: Boolean(values.local),
     skillsDir: values["skills-dir"] as string | undefined,
     dryRun: Boolean(values["dry-run"]),
     force: Boolean(values.force),
+    onWarning: (message) => process.stderr.write(`CTXBIN_WARN: ${message.replace(/[\r\n]+/g, " ")}\n`),
   });
 
   for (const action of actions) {
     const prefix = values["dry-run"] ? "dry-run\t" : "";
     process.stdout.write(`${prefix}${action.action}\t${action.target}\t${action.resource}\t${action.name}\t${action.path}\n`);
+  }
+
+  if (wantsInstructions && !globalInstall) {
+    const blocks = extKeys.map((ext) => extensionInstructions(ext, "<claude|codex|antigravity>"));
+    process.stderr.write(
+      `CTXBIN_NOTE: instruction files were not changed. Add this to CLAUDE.md (Claude Code) or AGENTS.md (Codex, Antigravity):\n\n${blocks.join("\n\n")}\n`
+    );
   }
 }
 

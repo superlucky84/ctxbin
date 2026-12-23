@@ -442,10 +442,13 @@ npx ctxbin agents install --target all
 npx ctxbin agents install --local
 # Optional: also install the branch-tracking extension skill (`ctxbin-branch`)
 npx ctxbin agents install --ext branch
+# Extension skill only, without editing global instruction files
+npx ctxbin agents install --ext branch --no-instructions
 ```
 
 - Default `agents install` installs only the core `ctxbin` skill (context handoff, skills/agents, sync, backup/restore).
 - Pass `--ext branch` (or `--ext all`) to also install the optional `ctxbin-branch` extension skill for tracking active/completed branches (`ctxbin branch`).
+- A global `--ext` install also maintains a marked reminder block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/config/AGENTS.md` for the selected clients. Text outside the markers is preserved. `--no-instructions` skips it; `--local` and `--skills-dir` print the block instead.
 - When `--target` is omitted, `agents install` auto-detects installed clients in `$HOME` (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
 - Bundled installs are tracked in `.ctxbin-bundled.json` (separate from `.ctxbin-sync.json`), so `ctxbin sync --prune` never deletes them.
 

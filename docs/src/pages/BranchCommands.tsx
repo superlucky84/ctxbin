@@ -42,6 +42,9 @@ const page = (ko: boolean) => (
       : 'To keep core ctxbin unobtrusive, default ctxbin agents install does not include branch-tracking rules. Opt in explicitly with --ext branch to install the ctxbin-branch extension skill.'}</p>
 
     <CodeBlock language="bash" code={installSnippet(ko)} />
+    <p>{ko
+      ? '글로벌 설치는 첫 커밋 때 브랜치를 등록하라는 한 줄 안내를 각 클라이언트의 전역 지침 파일에도 추가합니다. 설치 후 새 세션부터 적용되며, 원하지 않으면 --no-instructions를 사용하세요.'
+      : 'A global install also adds a one-line reminder to each client\'s global instruction file so agents register the branch on their first commit. It takes effect in new sessions; pass --no-instructions to skip it.'}</p>
 
     <h2>{ko ? '주요 명령어' : 'Commands'}</h2>
     <CodeBlock language="bash" code={usageSnippet(ko)} />
@@ -68,7 +71,7 @@ const page = (ko: boolean) => (
     </ul>
 
     <h2>{ko ? 'ctxbin-branch 에이전트 워크플로 규칙' : 'ctxbin-branch agent workflow rules'}</h2>
-    <p>{ko ? 'Git 훅 대신 스킬 기반으로 동작하므로 로컬과 클라우드(Claude Code, Codex, Antigravity) 환경에서 동일하게 작동하며, 매 커밋마다 원격 조회를 하지 않습니다:' : 'Branch tracking is purely skill-driven (no Git hooks), so it works identically in local and cloud agent environments without querying Redis on every commit:'}</p>
+    <p>{ko ? 'Git 훅 대신 스킬과 지침 파일로 동작하므로 로컬과 클라우드(Claude Code, Codex, Antigravity) 환경에서 동일하게 작동하며, 매 커밋마다 원격 조회를 하지 않습니다:' : 'Branch tracking is driven by the skill and the instruction reminder (no Git hooks), so it works identically in local and cloud agent environments without querying Redis on every commit:'}</p>
     <ol>
       <li>{ko ? '현재 세션에서 작업 브랜치(main/master/develop 제외)에 처음 커밋할 때, 이 세션에서 아직 branch set을 호출하지 않았다면 1회 실행합니다(사전에 branch load로 확인하지 않음).' : 'On the first commit you make on a working branch (excluding main/master/develop) in the current session — if you have not already called branch set in this session — run branch set once without pre-checking via branch load.'}</li>
       <li>{ko ? '같은 세션의 이후 커밋에서는 branch load나 branch set을 반복 호출하지 않습니다(사용자가 설명 수정을 요청한 경우에만 갱신).' : 'On subsequent commits in the same session, do not call branch load or branch set again unless the user asks to update the description.'}</li>

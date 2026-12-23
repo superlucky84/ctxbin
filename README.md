@@ -351,6 +351,23 @@ npx ctxbin agents install --ext branch --dry-run
 npx ctxbin agents install --ext branch
 ```
 
+Agents read a skill body only after invoking the skill, so a global `--ext branch` install
+also adds a one-line reminder to the instruction file each client always loads:
+
+| Client | File |
+| --- | --- |
+| Claude Code | `~/.claude/CLAUDE.md` |
+| Codex | `~/.codex/AGENTS.md` |
+| Antigravity | `~/.gemini/config/AGENTS.md` |
+
+The reminder sits between `<!-- ctxbin-branch:start -->` and `<!-- ctxbin-branch:end -->`.
+Reinstalling refreshes only that block; everything else in the file is preserved. Pass
+`--no-instructions` to install the skill alone. `--local` and `--skills-dir` installs print
+the block instead of editing files. To remove the reminder, delete the block by hand.
+
+Start a new agent session after installing. Existing `1.7.0` installs need to run
+`npx ctxbin@latest agents install --ext branch` again to get the reminder.
+
 Track active and completed working branches manually or through your agent:
 ```bash
 npx ctxbin branch set --desc "Fix scroll event listener memory leak" --by claude

@@ -258,10 +258,36 @@ Files:
 - `docs/src/pages/AgentAddon_ko.tsx` (modified)
 - `docs/branch-tracking/IMPLEMENT.md` (modified)
 
+## Phase 13 — Reliable first-commit trigger: done
+
+Refs: RQ-6, RQ-9, RQ-11, DC-13, M-11, M-12
+
+- Entry: After the `1.7.0` release, agents committed on working branches without running `ctxbin branch set`. The skill was listed, but its description did not say when to use it, and the rule lived only in the unread body.
+- [x] Rewrite the `ctxbin-branch` description in `scripts/copy-skills.js` to state the first-commit trigger.
+- [x] Add `src/agent-instructions.ts` and wire a marked reminder block into global `agents install --ext branch`, with `--no-instructions` to opt out and printed guidance for `--local` / `--skills-dir`.
+- [x] Move `atomicWriteUtf8` to `src/fs-ops.ts` with file-mode preservation.
+- [x] Update README, core skill guide, and bilingual docs site pages; correct the `agents install` output sample.
+- Baseline: `pnpm exec tsc --noEmit`, `pnpm test`, and the docs type check and build pass.
+- Exit: Claude Code, Codex, and Antigravity each register a new working branch once per session without being told to use ctxbin.
+
+Files:
+- `src/agent-instructions.ts` (added)
+- `src/agents-install.ts` (modified)
+- `src/cli.ts` (modified)
+- `src/fs-ops.ts` (modified)
+- `src/index.ts` (modified)
+- `scripts/copy-skills.js` (modified)
+- `skills/ctxbin/SKILL.md` (modified)
+- `tests/agent-instructions.test.js` (added)
+- `README.md` (modified)
+- `docs/src/pages/AgentsInstall.tsx` (modified)
+- `docs/src/pages/BranchCommands.tsx` (modified)
+- `docs/branch-tracking/*.md` (modified)
+
 ## Handoff
 
-- Done: Phases 1–12 complete on `feat/branch-tracking-and-agents-install` (PR #9) — minimal hook-free `ctxbin branch` namespace, `ctxbin agents install [--ext branch|all]`, refined `ctxbin-branch` skill, README, and bilingual docs site pages.
-- Next: Review and merge PR #9 into `main`, then verify live Upstash/client manual checks (`M-1`..`M-6`, `M-9`, `M-10`) before cutting a release.
+- Done: Phases 1–12 released as `ctxbin@1.7.0`. Phase 13 is implemented on `feat/branch-install-instructions`.
+- Next: Review and merge Phase 13, then choose a version and release. Existing users must rerun `agents install --ext branch`.
 - Blockers: none.
 - Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`).
 
@@ -276,3 +302,21 @@ Environment: Linux (Ubuntu 24.04), Node `v22`, pnpm.
 - `docs` (`pnpm exec tsc --noEmit && pnpm build`): passed (0 errors, Vite bundle built cleanly).
 - `npm pack --dry-run`: passed with 13 expected package files (`ctxbin-1.6.0.tgz`, 144.9 kB).
 - No real Upstash data, real user `~/.claude`/`~/.codex`/`~/.gemini` folders, npm release, or `main` branch was modified.
+
+## Validation record — 2026-12-23 (Phase 13)
+
+Environment: macOS, local mock store, headless sessions in disposable repositories. The prompt asked only for an edit and a commit. One run per cell, so this shows the behavior is reachable, not a success rate.
+
+| Setup | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| `1.7.0` install | not triggered | not triggered | not triggered |
+| New description only | triggered | not triggered | triggered (1) |
+| Description + instruction block | triggered | triggered | triggered |
+| Same, two commits in one session | once | once | once |
+| Same, started on `main` | (2) | not triggered | not triggered |
+
+1. Headless mode denied the command for lack of a permission rule; the attempt was made. With a session-only allow rule the full setup saved successfully.
+2. Claude Code created its own working branch before committing and registered that branch.
+
+- `pnpm test`: 121 cases, 119 passed, 0 failed, 2 existing environment skips.
+- Root and `docs` type checks and the docs build passed.
