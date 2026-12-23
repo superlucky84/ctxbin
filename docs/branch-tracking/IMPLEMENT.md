@@ -284,10 +284,36 @@ Files:
 - `docs/src/pages/BranchCommands.tsx` (modified)
 - `docs/branch-tracking/*.md` (modified)
 
+## Phase 14 — Register on first push under the remote name: done
+
+Refs: RQ-1, RQ-9, RQ-11, RQ-12, DC-14, M-13, M-14
+
+- Entry: Cloud agents may work on a local branch with a meaningless name and push it under another one, so first-commit records could name a branch that does not exist on the remote.
+- [x] Change the trigger from first commit to first push in the reminder (`src/agents-install.ts`), the skill description (`scripts/copy-skills.js`), and `skills/ctxbin-branch/SKILL.md`.
+- [x] Add `branchKeyFor` in `src/git.ts` and use it for `branch set|done|load|delete`; `inferCtxKey` is unchanged.
+- [x] Test renamed pushes with and without `-u`, single-branch clones, sandboxed pushes, pushes from `main`, stacked branches, merged branches, and ambiguous pushes.
+- [x] Update README and the docs site pages for branch commands and key inference.
+- Baseline: `pnpm exec tsc --noEmit`, `pnpm test`, and the docs type check and build pass.
+- Exit: Claude Code, Codex, and Antigravity each save one record under the pushed name, and none for a commit without a push. M-14 (cloud session) needs a published version.
+
+Files:
+- `src/git.ts` (modified)
+- `src/cli.ts` (modified)
+- `src/agents-install.ts` (modified)
+- `scripts/copy-skills.js` (modified)
+- `skills/ctxbin-branch/SKILL.md` (modified)
+- `tests/branch.test.js` (modified)
+- `tests/agent-instructions.test.js` (modified)
+- `README.md` (modified)
+- `docs/src/pages/BranchCommands.tsx` (modified)
+- `docs/src/pages/KeyInference.tsx` (modified)
+- `docs/src/pages/KeyInference_ko.tsx` (modified)
+- `docs/branch-tracking/*.md` (modified)
+
 ## Handoff
 
-- Done: Phases 1–12 released as `ctxbin@1.7.0`. Phase 13 (PR #10) ships in `ctxbin@1.8.0`.
-- Next: Existing `--ext branch` users must rerun `ctxbin agents install --ext branch` after upgrading.
+- Done: Phases 1–12 released as `ctxbin@1.7.0`. Phase 13 (PR #10) released as `ctxbin@1.8.0`. Phase 14 is implemented on `feat/branch-set-on-push` and not released.
+- Next: Release Phase 14, then run M-14. Existing `--ext branch` users must rerun `ctxbin agents install --ext branch` after upgrading.
 - Blockers: none.
 - Base commit: `92321c350e49d683ef0eb04e8cc7c1e54701618f` (`ctxbin@1.6.0`).
 
@@ -319,4 +345,19 @@ Environment: macOS, local mock store, headless sessions in disposable repositori
 2. Claude Code created its own working branch before committing and registered that branch.
 
 - `pnpm test`: 121 cases, 119 passed, 0 failed, 2 existing environment skips.
+- Root and `docs` type checks and the docs build passed.
+
+## Validation record — 2026-12-23 (Phase 14)
+
+Environment: macOS, local mock store, headless sessions in disposable repositories with a bare `origin`. The local branch was `work`; push prompts asked for `feat/demo` and did not mention ctxbin.
+
+| Session | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| Commit only | not registered | not registered | not registered |
+| Commit and push | `feat/demo` once | `feat/demo` once | `feat/demo` once (3 of 3 runs) (1) |
+
+1. In an earlier run its sandbox let the push through but blocked the tracking ref update, and a later `git fetch` created the ref. ctxbin saved `work` first; the agent noticed the printed key and saved `feat/demo` as well. Step 3 of the name resolution now covers this case, with a regression test. If nothing is fetched after such a push, the local name is still used.
+
+- `pnpm test`: 123 cases, 121 passed, 0 failed, 2 existing environment skips.
+- Removing any single guard from the name resolution makes the new tests fail.
 - Root and `docs` type checks and the docs build passed.

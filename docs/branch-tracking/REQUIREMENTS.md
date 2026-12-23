@@ -14,7 +14,7 @@ In addition, installing the bundled `ctxbin` skill (`ctxbin help`) globally for 
 
 ## Requirements
 
-- **RQ-1 (Separate `branch` namespace)**: Store branch tracking records in a dedicated Redis hash `branch` under key `{project}/{branch}` (using the same git key inference rules as `ctx`, including scoped npm package names `@scope/pkg/<branch>`), keeping the existing `ctx` hash dedicated to handoff context documents without polluting `ctx load` / `ctx list`.
+- **RQ-1 (Separate `branch` namespace)**: Store branch tracking records in a dedicated Redis hash `branch` under key `{project}/{branch}` (project inferred as for `ctx`, including scoped npm package names `@scope/pkg/<branch>`; branch name per RQ-12), keeping the existing `ctx` hash dedicated to handoff context documents without polluting `ctx load` / `ctx list`.
 - **RQ-2 (Branch record schema)**: Each `branch` record stores minimal versioned JSON containing `version` (`1`), `status` (`active` | `done`), `desc` (one-line task summary), `createdAt`, `updatedAt`, optional `doneAt`, and optional `by` (actor identifier).
 - **RQ-3 (Branch lifecycle commands — no auto-delete)**:
   - `ctxbin branch set [key] --desc <text> [--status active|done] [--by <actor>]` registers or updates a branch entry.
@@ -35,14 +35,19 @@ In addition, installing the bundled `ctxbin` skill (`ctxbin help`) globally for 
 - **RQ-8 *(Superseded by DC-12)***: Local `.git/ctxbin-pending/` outbox and `branch flush` were removed together with Git hooks.
 - **RQ-9 (Cross-environment agent support — opt-in extension skill)**:
   - Keep core `skills/ctxbin/SKILL.md` (`ctxbin help` and default `ctxbin agents install`) free of automatic branch-tracking rules.
-  - Provide optional bundled `skills/ctxbin-branch/SKILL.md` (installed via `ctxbin agents install --ext branch`) so opted-in Claude Code, Codex, and Antigravity agents record branches with `ctxbin branch set` when committing on working branches, mark completion with `ctxbin branch done --desc ...` (never auto-deleting branches), and list branches with `ctxbin branch list` — working identically in ephemeral cloud VMs and local machines.
+  - Provide optional bundled `skills/ctxbin-branch/SKILL.md` (installed via `ctxbin agents install --ext branch`) so opted-in Claude Code, Codex, and Antigravity agents record branches with `ctxbin branch set` when they first push a working branch, mark completion with `ctxbin branch done --desc ...` (never auto-deleting branches), and list branches with `ctxbin branch list` — working identically in ephemeral cloud VMs and local machines.
 - **RQ-10 (Backward compatibility & existing data safety)**:
   - Existing `ctx`, `agent`, `skill`, `sync`, `backup`, `restore`, `init`, and `help` commands retain their exact contracts and error codes (`CTXBIN_ERR`).
   - `backup` / `restore` remain scoped to `skill` and `agent` hashes only.
-- **RQ-11 (Reliable first-commit trigger)**:
+- **RQ-11 (Reliable first-push trigger)**:
+  - Agents register a working branch once per session, right after its first successful push. A commit alone does not register it, because cloud agents often commit on placeholder local branches.
   - The `ctxbin-branch` skill description must state *when* to use the skill, because clients show agents only the name and description until the skill is invoked.
   - A global `agents install --ext branch` adds a one-line reminder to the instruction file each selected client always loads (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/config/AGENTS.md`), inside a marked block that reinstalls refresh without touching other content.
   - `--no-instructions` opts out. Default installs never touch instruction files; `--local` and `--skills-dir` installs print the block instead.
+- **RQ-12 (Remote branch name in keys)**:
+  - Without an explicit key, `branch set|done|load|delete` use the name the branch was pushed as when it differs from the local name.
+  - The local name is kept unless a push from this clone shows one clear remote name, so a branch never takes over the record of its parent or of a finished branch.
+  - `ctx` key inference is unchanged.
 
 ## Constraints & Assumptions
 
@@ -56,4 +61,5 @@ In addition, installing the bundled `ctxbin` skill (`ctxbin help`) globally for 
 - Automatic deletion of local or remote git branches.
 - Installing or mutating Git hooks (`.git/hooks`, `.husky`, or global `core.hooksPath`).
 - Scanning or displaying untracked local git branches in `branch list`.
+- Registering branches that are never pushed without the user asking for it.
 - Replicating `ctxloc` full local-first store sync.
