@@ -174,6 +174,6 @@ test("warns when a Codex override hides the edited instruction file", async () =
 test("ctxbin-branch description states when to use the skill", async () => {
   const skill = await fs.readFile(path.join(__dirname, "..", "dist", "skills", "ctxbin-branch", "SKILL.md"), "utf8");
   const { description } = parse(skill.split("---\n")[1]);
-  assert.match(description, /^Use right after making the first git commit/);
+  assert.match(description, /^Use right after the first successful git push/);
   assert.match(description, /ctxbin branch set/);
 });

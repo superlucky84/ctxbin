@@ -12,7 +12,7 @@ export const KeyInferenceKo = mount(() => {
         키를 추론합니다. 이 페이지에서는 추론이 정확히 어떻게 작동하는지 설명합니다.
       </p>
 
-      <p>키 추론은 ctx에만 적용합니다. Agent·skill의 save, load, delete에는 명시적 키를 사용하고, sync는 위치 인자 키나 Git 없이 설치합니다. 대상은 --target, 원격 이름은 --skill·--agent로 선택합니다. 자세한 내용은 <span onClick={() => navigateTo('/commands/sync')} class="text-indigo-600 hover:underline cursor-pointer">sync 명령어</span>를 참고하세요.</p>
+      <p>이 페이지는 ctx 키를 설명합니다. branch 명령어는 프로젝트 이름은 같은 방식으로 추론하지만 브랜치 이름은 푸시한 원격 이름을 씁니다. 자세한 내용은 <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch 명령어</span>를 참고하세요. Agent·skill의 save, load, delete에는 명시적 키를 사용하고, sync는 위치 인자 키나 Git 없이 설치합니다. 대상은 --target, 원격 이름은 --skill·--agent로 선택합니다. 자세한 내용은 <span onClick={() => navigateTo('/commands/sync')} class="text-indigo-600 hover:underline cursor-pointer">sync 명령어</span>를 참고하세요.</p>
 
       <h2>키 형식</h2>
       <CodeBlock

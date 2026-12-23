@@ -365,8 +365,11 @@ Reinstalling refreshes only that block; everything else in the file is preserved
 `--no-instructions` to install the skill alone. `--local` and `--skills-dir` installs print
 the block instead of editing files. To remove the reminder, delete the block by hand.
 
-Start a new agent session after installing. Existing `1.7.0` installs need to run
-`npx ctxbin@latest agents install --ext branch` again to get the reminder.
+Start a new agent session after installing. After upgrading ctxbin, run
+`npx ctxbin@latest agents install --ext branch` again to refresh the skill and the reminder.
+
+Agents register a branch once per session, right after its first push. Branches that are never
+pushed are not registered automatically; ask the agent or run `branch set` yourself.
 
 Track active and completed working branches manually or through your agent:
 ```bash
@@ -377,6 +380,11 @@ npx ctxbin branch list --status done
 npx ctxbin branch list --all --json
 npx ctxbin branch delete my-project/feat/scroll --with-ctx
 ```
+
+Without an explicit key, `branch` commands use the name the branch was pushed as. After
+`git push origin HEAD:feat/scroll` from a local branch named `work`, the key is
+`<project>/feat/scroll`. The local name is used when nothing was pushed from this clone or the
+remote name is ambiguous. `ctx` keys always use the local name.
 
 > `branch done` only marks a branch as completed — it never deletes git branches or `branch`/`ctx` keys automatically.
 

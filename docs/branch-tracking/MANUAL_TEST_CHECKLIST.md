@@ -17,10 +17,14 @@ Use a dedicated test store and disposable git/home directories before running ag
 - [ ] **M-7 *(Superseded by DC-12)***: Hook install/outbox check removed with `ctxbin hook`.
 - [ ] **M-8 *(Superseded by DC-12)***: Pending flush check removed with `ctxbin hook`.
 - [ ] **M-9 (Core vs extension skill discovery)**: Run `ctxbin help` and inspect both `ctxbin/SKILL.md` and `ctxbin-branch/SKILL.md` after `ctxbin agents install --ext branch`.
-  Pass: core `ctxbin/SKILL.md` stays clean of automatic branch-tracking rules; `ctxbin-branch/SKILL.md` documents `branch set|done|load|list|delete` and explicit agent workflow rules (record on commit, `done` without auto-delete).
+  Pass: core `ctxbin/SKILL.md` stays clean of automatic branch-tracking rules; `ctxbin-branch/SKILL.md` documents `branch set|done|load|list|delete` and explicit agent workflow rules (record on first push, `done` without auto-delete).
 - [ ] **M-10 (Package smoke test)**: Run `npm pack` and execute `ctxbin --version`, `ctxbin help`, and `ctxbin agents install --ext branch --dry-run` from an isolated installation outside the checkout.
   Pass: all commands work through the npm bin launcher and include both `ctxbin` and `ctxbin-branch` bundled skills.
 - [ ] **M-11 (Instruction block install)**: With a disposable `HOME` containing `.claude`, `.codex/AGENTS.md` (existing text), and `.gemini/config`, run `ctxbin agents install --ext branch --dry-run`, then without `--dry-run`, then again.
   Pass: preview writes nothing; the first install adds one block per client and keeps existing text; the second reports `unchanged`. A default install and `--no-instructions` leave instruction files alone.
-- [x] **M-12 (Agent actually triggers on first commit)**: In new Claude Code, Codex, and Antigravity sessions inside a disposable repository on `feat/demo`, ask for a small change and a commit without mentioning ctxbin, then ask for a second commit in the same session.
+- [x] **M-12 (Agent actually triggers on first commit) *(Superseded by M-13)***: In new Claude Code, Codex, and Antigravity sessions inside a disposable repository on `feat/demo`, ask for a small change and a commit without mentioning ctxbin, then ask for a second commit in the same session.
   Pass: each client runs `ctxbin branch set` once after the first commit and not after the second; on `main` it does not run.
+- [x] **M-13 (Agent triggers on first push)**: In new Claude Code, Codex, and Antigravity sessions inside a disposable clone, on a local branch `work`, first ask only for a change and a commit. In another session ask for a change, a commit, and a push to `origin` as `feat/demo`, without mentioning ctxbin.
+  Pass: the commit-only session does not run `ctxbin branch set`; the push session runs it once after the push and saves `<project>/feat/demo`, not `<project>/work`.
+- [ ] **M-14 (Cloud session)**: In a cloud environment whose setup script installs the extension, start a new session and ask for a change and a push.
+  Pass: `ctxbin branch list` shows the branch name that exists on the remote.

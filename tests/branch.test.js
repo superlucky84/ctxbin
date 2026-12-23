@@ -17,6 +17,8 @@ const {
   formatBranchList,
   splitBranchKey,
   validateBranchKey,
+  inferBranchKey,
+  inferCtxKey,
   CtxbinError,
 } = require("../dist/index.js");
 
@@ -412,5 +414,148 @@ test("CLI branch commands work end-to-end against mock Upstash, reject foreign/e
   } finally {
     await mock.close();
     await fs.rm(tmpRepo, { recursive: true, force: true });
+  }
+});
+
+test("branch key uses the pushed remote name only when a push from this clone proves it", async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-branch-push-"));
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
+  // Unique messages: identical empty commits made in the same second share one hash.
+  let commits = 0;
+  const commit = (cwd) => git(cwd, "commit", "--allow-empty", "-m", `change ${++commits}`);
+  const remote = path.join(tmp, "remote.git");
+  let count = 0;
+  const clone = (...args) => {
+    const dir = path.join(tmp, `clone-${++count}`, "app");
+    git(tmp, "clone", ...args, `file://${remote}`, dir);
+    git(dir, "config", "user.email", "test@example.com");
+    git(dir, "config", "user.name", "Test User");
+    return dir;
+  };
+
+  try {
+    const seed = path.join(tmp, "seed");
+    await fs.mkdir(seed);
+    initTempGitRepo(seed, "feat/parent");
+    commit(seed);
+    git(tmp, "init", "--bare", "-b", "main", remote);
+    git(seed, "push", remote, "main", "feat/parent");
+
+    // Placeholder local branch: local name before the push, remote name after it.
+    const plain = clone();
+    git(plain, "checkout", "-b", "work", "origin/main");
+    commit(plain);
+    assert.equal(await inferBranchKey(plain), "app/work");
+    git(plain, "push", "origin", "HEAD:feat/no-upstream");
+    assert.equal(await inferBranchKey(plain), "app/feat/no-upstream");
+    assert.equal(await inferCtxKey(plain), "app/work");
+
+    // Same when the pushed tip came from a merge instead of a commit.
+    const mergedIn = clone();
+    git(mergedIn, "checkout", "-b", "work");
+    commit(mergedIn);
+    git(mergedIn, "merge", "--no-edit", "origin/feat/parent");
+    git(mergedIn, "push", "origin", "HEAD:feat/merged-in");
+    assert.equal(await inferBranchKey(mergedIn), "app/feat/merged-in");
+
+    // With `-u` the name also survives later local commits.
+    const tracked = clone();
+    git(tracked, "checkout", "-b", "work");
+    commit(tracked);
+    git(tracked, "push", "-u", "origin", "HEAD:feat/tracked");
+    commit(tracked);
+    assert.equal(await inferBranchKey(tracked), "app/feat/tracked");
+
+    // Single-branch clones record the upstream but no tracking ref.
+    const single = clone("--single-branch", "--branch", "main");
+    git(single, "checkout", "-b", "work");
+    commit(single);
+    git(single, "push", "-u", "origin", "HEAD:feat/single");
+    assert.equal(await inferBranchKey(single), "app/feat/single");
+
+    // Sandboxed push: the tracking ref is missing until a later fetch creates it.
+    const sandboxed = clone();
+    git(sandboxed, "checkout", "-b", "work");
+    commit(sandboxed);
+    git(sandboxed, "push", "origin", "HEAD:feat/sandboxed");
+    git(sandboxed, "update-ref", "-d", "refs/remotes/origin/feat/sandboxed");
+    assert.equal(await inferBranchKey(sandboxed), "app/work");
+    git(sandboxed, "fetch", "origin");
+    assert.equal(await inferBranchKey(sandboxed), "app/feat/sandboxed");
+
+    // Pushing straight from local main.
+    const onMain = clone();
+    commit(onMain);
+    git(onMain, "push", "origin", "HEAD:feat/from-main");
+    assert.equal(await inferBranchKey(onMain), "app/feat/from-main");
+
+    // Stacked branch: the upstream is the parent, which must keep its own record.
+    const stacked = clone();
+    git(stacked, "checkout", "-b", "feat/topic", "origin/feat/parent");
+    assert.equal(await inferBranchKey(stacked), "app/feat/topic");
+    commit(stacked);
+    git(stacked, "push", "origin", "feat/topic");
+    assert.equal(await inferBranchKey(stacked), "app/feat/topic");
+
+    // Same, when this clone pushed the parent too.
+    const both = clone();
+    git(both, "checkout", "feat/parent");
+    commit(both);
+    git(both, "push");
+    git(both, "checkout", "-b", "feat/child", "--track", "origin/feat/parent");
+    assert.equal(await inferBranchKey(both), "app/feat/child");
+    git(both, "checkout", "feat/parent");
+    assert.equal(await inferBranchKey(both), "app/feat/parent");
+    git(both, "checkout", "feat/child");
+    git(both, "push", "origin", "feat/child");
+    git(both, "branch", "-D", "feat/parent");
+    assert.equal(await inferBranchKey(both), "app/feat/child");
+
+    // New branch on a tip that is already on main: a finished branch must not be reused.
+    const merged = clone();
+    git(merged, "checkout", "-b", "feat/finished");
+    commit(merged);
+    git(merged, "push", "origin", "feat/finished", "HEAD:main");
+    git(merged, "checkout", "-b", "feat/next");
+    git(merged, "branch", "-D", "feat/finished");
+    assert.equal(await inferBranchKey(merged), "app/feat/next");
+
+    // One tip pushed under two names is ambiguous.
+    const twice = clone();
+    git(twice, "checkout", "-b", "work");
+    commit(twice);
+    git(twice, "push", "origin", "HEAD:feat/a", "HEAD:feat/b");
+    assert.equal(await inferBranchKey(twice), "app/work");
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("CLI set, load, done and delete share the pushed branch key", async () => {
+  const mock = await createMockUpstash();
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-branch-push-cli-"));
+  try {
+    const repo = path.join(tmp, "app");
+    await fs.mkdir(repo);
+    initTempGitRepo(repo, "work");
+    execFileSync("git", ["init", "--bare", "remote.git"], { cwd: tmp, stdio: "ignore" });
+    execFileSync("git", ["remote", "add", "origin", "../remote.git"], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["push", "-u", "origin", "HEAD:feat/real"], { cwd: repo, stdio: "ignore" });
+
+    const env = { ...process.env, HOME: tmp, USERPROFILE: tmp, CTXBIN_STORE_URL: mock.url, CTXBIN_STORE_TOKEN: "t" };
+    const set = await runCli(["branch", "set", "--desc", "Real work"], { cwd: repo, env });
+    assert.equal(set.status, 0, set.stderr);
+    assert.match(set.stderr, /CTXBIN_OK: branch saved \(app\/feat\/real\)/);
+    const done = await runCli(["branch", "done"], { cwd: repo, env });
+    assert.equal(done.status, 0, done.stderr);
+    const load = await runCli(["branch", "load"], { cwd: repo, env });
+    assert.match(load.stdout, /key: app\/feat\/real\nstatus: done/);
+    assert.deepEqual([...mock.data.get(BRANCH_HASH).keys()], ["app/feat/real"]);
+    const del = await runCli(["branch", "delete"], { cwd: repo, env });
+    assert.equal(del.status, 0, del.stderr);
+    assert.equal(mock.data.get(BRANCH_HASH).size, 0);
+  } finally {
+    await mock.close();
+    await fs.rm(tmp, { recursive: true, force: true });
   }
 });

@@ -6,7 +6,7 @@ const installSnippet = (ko: boolean) => `# ${ko ? '선택적 브랜치 추적 �
 npx ctxbin agents install --ext branch --dry-run
 npx ctxbin agents install --ext branch`;
 
-const usageSnippet = (ko: boolean) => `# ${ko ? '현재 작업 브랜치 등록 또는 설명 수정 (git에서 <project>/<branch> 자동 추론)' : 'Register or update the current working branch (<project>/<branch> auto-inferred in git)'}
+const usageSnippet = (ko: boolean) => `# ${ko ? '현재 작업 브랜치 등록 또는 설명 수정 (푸시한 원격 이름으로 <project>/<branch> 자동 추론)' : 'Register or update the current working branch (<project>/<branch> inferred from the pushed remote name)'}
 npx ctxbin branch set --desc "Fix scroll event listener memory leak" --by claude
 
 # ${ko ? '작업 완료 표시 (git 브랜치나 ctx/branch 키는 절대 자동 삭제하지 않음)' : 'Mark branch completed (NEVER deletes git branches, branch keys, or ctx keys)'}
@@ -43,8 +43,8 @@ const page = (ko: boolean) => (
 
     <CodeBlock language="bash" code={installSnippet(ko)} />
     <p>{ko
-      ? '글로벌 설치는 첫 커밋 때 브랜치를 등록하라는 한 줄 안내를 각 클라이언트의 전역 지침 파일에도 추가합니다. 설치 후 새 세션부터 적용되며, 원하지 않으면 --no-instructions를 사용하세요.'
-      : 'A global install also adds a one-line reminder to each client\'s global instruction file so agents register the branch on their first commit. It takes effect in new sessions; pass --no-instructions to skip it.'}</p>
+      ? '글로벌 설치는 첫 푸시 때 브랜치를 등록하라는 한 줄 안내를 각 클라이언트의 전역 지침 파일에도 추가합니다. 설치 후 새 세션부터 적용되며, 원하지 않으면 --no-instructions를 사용하세요.'
+      : 'A global install also adds a one-line reminder to each client\'s global instruction file so agents register the branch on their first push. It takes effect in new sessions; pass --no-instructions to skip it.'}</p>
 
     <h2>{ko ? '주요 명령어' : 'Commands'}</h2>
     <CodeBlock language="bash" code={usageSnippet(ko)} />
@@ -60,6 +60,16 @@ const page = (ko: boolean) => (
       </tbody>
     </table>
 
+    <h2>{ko ? '키에 쓰이는 브랜치 이름' : 'Branch name used in the key'}</h2>
+    <p>{ko
+      ? '클라우드 에이전트는 의미 없는 로컬 브랜치에서 작업한 뒤 다른 이름으로 푸시하기도 합니다. 그래서 key를 생략하면 set, done, load, delete는 푸시한 원격 브랜치 이름을 씁니다. 예를 들어 로컬 work에서 git push origin HEAD:feat/scroll을 실행했다면 키는 <project>/feat/scroll입니다.'
+      : 'Cloud agents may work on a placeholder local branch and push it under another name. When key is omitted, set, done, load, and delete therefore use the pushed remote name: after git push origin HEAD:feat/scroll from local work, the key is <project>/feat/scroll.'}</p>
+    <ul>
+      <li>{ko ? '이 클론에서 푸시한 기록이 없거나 원격 이름이 하나로 정해지지 않으면 로컬 브랜치 이름을 씁니다.' : 'The local name is used when nothing was pushed from this clone or the remote name is ambiguous.'}</li>
+      <li>{ko ? '저장된 키는 CTXBIN_OK 메시지에서 확인할 수 있습니다. 다르면 <project>/<branch>를 직접 지정하세요.' : 'The CTXBIN_OK message prints the saved key. Pass <project>/<branch> explicitly if it is not the one you want.'}</li>
+      <li>{ko ? 'ctx 키는 항상 로컬 브랜치 이름을 씁니다. 두 이름이 다르면 [ctx] 표시가 나타나지 않고 --with-ctx도 그 ctx를 삭제하지 않습니다.' : 'ctx keys always use the local branch name. When the two names differ, the [ctx] badge is not shown and --with-ctx does not delete that ctx entry.'}</li>
+    </ul>
+
     <h2>{ko ? '출력 예시' : 'Example output'}</h2>
     <CodeBlock language="text" code={listSample} />
 
@@ -67,14 +77,14 @@ const page = (ko: boolean) => (
     <ul>
       <li>{ko ? 'branch done은 상태만 done으로 바꿀 뿐, 로컬/원격 git 브랜치, branch 키, ctx 키를 절대 자동으로 삭제하지 않습니다.' : 'branch done only transitions status to done — it never deletes git branches, branch records, or ctx documents automatically.'}</li>
       <li>{ko ? '완료된 브랜치는 branch list --status done으로 한 번에 모아 확인한 뒤, 사용자가 직접 git 브랜치와 branch delete [--with-ctx]로 정리합니다.' : 'Review completed branches together with branch list --status done, then explicitly clean up the git branch and run branch delete [--with-ctx].'}</li>
-      <li>{ko ? 'git 저장소 안에서 key를 생략하면 package.json 이름(스코프 패키지 @scope/pkg 포함) 또는 폴더명과 현재 브랜치로 키를 추론하며, detached HEAD는 오류로 거부합니다.' : 'Inside git, omitting key infers {project}/{branch} (including scoped npm packages like @scope/pkg/feat/x) and rejects detached HEAD.'}</li>
+      <li>{ko ? 'git 저장소 안에서 key를 생략하면 package.json 이름(스코프 패키지 @scope/pkg 포함) 또는 폴더명과 브랜치 이름으로 키를 추론하며, detached HEAD는 오류로 거부합니다.' : 'Inside git, omitting key infers {project}/{branch} (including scoped npm packages like @scope/pkg/feat/x) and rejects detached HEAD.'}</li>
     </ul>
 
     <h2>{ko ? 'ctxbin-branch 에이전트 워크플로 규칙' : 'ctxbin-branch agent workflow rules'}</h2>
-    <p>{ko ? 'Git 훅 대신 스킬과 지침 파일로 동작하므로 로컬과 클라우드(Claude Code, Codex, Antigravity) 환경에서 동일하게 작동하며, 매 커밋마다 원격 조회를 하지 않습니다:' : 'Branch tracking is driven by the skill and the instruction reminder (no Git hooks), so it works identically in local and cloud agent environments without querying Redis on every commit:'}</p>
+    <p>{ko ? 'Git 훅 대신 스킬과 지침 파일로 동작하므로 로컬과 클라우드(Claude Code, Codex, Antigravity) 환경에서 동일하게 작동하며, 매 푸시마다 원격 조회를 하지 않습니다:' : 'Branch tracking is driven by the skill and the instruction reminder (no Git hooks), so it works identically in local and cloud agent environments without querying Redis on every push:'}</p>
     <ol>
-      <li>{ko ? '현재 세션에서 작업 브랜치(main/master/develop 제외)에 처음 커밋할 때, 이 세션에서 아직 branch set을 호출하지 않았다면 1회 실행합니다(사전에 branch load로 확인하지 않음).' : 'On the first commit you make on a working branch (excluding main/master/develop) in the current session — if you have not already called branch set in this session — run branch set once without pre-checking via branch load.'}</li>
-      <li>{ko ? '같은 세션의 이후 커밋에서는 branch load나 branch set을 반복 호출하지 않습니다(사용자가 설명 수정을 요청한 경우에만 갱신).' : 'On subsequent commits in the same session, do not call branch load or branch set again unless the user asks to update the description.'}</li>
+      <li>{ko ? '현재 세션에서 작업 브랜치(main/master/develop 제외)를 처음 푸시한 직후, 이 세션에서 아직 branch set을 호출하지 않았다면 1회 실행합니다(사전에 branch load로 확인하지 않음). 커밋만 했을 때는 실행하지 않습니다.' : 'Right after your first successful push of a working branch (excluding main/master/develop) in the current session — if you have not already called branch set in this session — run branch set once without pre-checking via branch load. A commit alone does not trigger it.'}</li>
+      <li>{ko ? '같은 세션의 이후 커밋과 푸시에서는 branch load나 branch set을 반복 호출하지 않습니다(사용자가 설명 수정을 요청한 경우에만 갱신).' : 'On later commits and pushes in the same session, do not call branch load or branch set again unless the user asks to update the description.'}</li>
       <li>{ko ? '사용자가 작업 완료를 요청하거나 최종 완료 커밋으로 마무리할 때 branch done을 실행합니다. 브랜치나 데이터는 자동 삭제하지 않습니다.' : 'Run branch done when the user asks to mark work complete or wraps up the branch, without auto-deleting any git branch or store key.'}</li>
       <li>{ko ? '사용자가 브랜치 목록을 요청하면 branch list를 조회해 보여주고, 사용자가 명시적으로 선택한 완료 항목만 삭제합니다.' : 'Use branch list when asked to review branches, and delete records only after the user explicitly chooses which completed items to remove.'}</li>
     </ol>

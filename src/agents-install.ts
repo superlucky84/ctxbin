@@ -22,7 +22,7 @@ export type BundledExtension = keyof typeof BUNDLED_EXTENSIONS;
 // invoked, so rules triggered by the agent's own actions need a line outside the skill.
 const EXTENSION_INSTRUCTIONS: Readonly<Record<BundledExtension, (by: string) => string>> = {
   branch: (by) =>
-    `After your first git commit of a session on a working branch (not main/master/develop), run \`npx ctxbin branch set --desc "<one-line summary>" --by ${by}\` once. It needs network access; see the \`ctxbin-branch\` skill for details.`,
+    `After your first successful \`git push\` of a session to a working branch (not main/master/develop), run \`npx ctxbin branch set --desc "<one-line summary>" --by ${by}\` once. It needs network access; see the \`ctxbin-branch\` skill for details.`,
 };
 
 function instructionBlock(ext: BundledExtension): InstructionBlock {
