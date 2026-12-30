@@ -250,8 +250,8 @@ Files:
 
 ## Handoff
 
-- Done: Phases 1–8 shipped in `ctxbin@1.10.1`. Phases 9–11 (bidirectional `Contexts` ↔ `Branches` linking, one-click `Copy resume`, progressive-enhancement `Check git`, and `docs/TODO.md` backlog) implemented and verified on `feat/viewer-enhancements`.
-- Next: Review/commit `feat/viewer-enhancements`, merge into `main`, and release as `ctxbin@1.11.0` when ready.
+- Done: Phases 1–11 merged into `main` and released in `ctxbin@1.11.0`.
+- Next: Run optional manual browser checks (`M-11`..`M-13` in `docs/viewer/MANUAL_TEST_CHECKLIST.md`) against a live Upstash store.
 - Blockers: none.
 - Base commit: `89d9292` (`ctxbin@1.10.1`).
 
