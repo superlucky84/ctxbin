@@ -766,6 +766,7 @@ async function handleViewerCli(
     port = parsedPort;
   }
 
+  const gitCtx = await tryGetGitContext(undefined, { quiet: true });
   let defaultProject: string | null = null;
   if (values.project !== undefined) {
     const trimmed = String(values.project).trim();
@@ -774,7 +775,7 @@ async function handleViewerCli(
     }
     defaultProject = trimmed;
   } else {
-    defaultProject = (await tryGetGitContext())?.project ?? null;
+    defaultProject = gitCtx?.project ?? null;
   }
 
   const config = await loadConfig();
@@ -792,6 +793,8 @@ async function handleViewerCli(
     version: getVersion(),
     port,
     defaultProject,
+    gitRepoRoot: gitCtx?.root ?? null,
+    gitProject: gitCtx?.project ?? null,
     readonly,
   });
 

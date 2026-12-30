@@ -8,11 +8,15 @@ const {
   BRANCH_HASH,
   SKILLPACK_HEADER,
   SKILLREF_HEADER,
+  buildResumePrompt,
   createSkillpackFromDir,
   createSkillrefValue,
   injectMetadata,
+  parseLsRemoteHeads,
+  sanitizeGitError,
   setBranch,
   startViewerServer,
+  CtxbinError,
 } = require("../dist/index.js");
 
 function createMemoryStore(initial = {}) {
@@ -89,6 +93,7 @@ test("viewer API /api/info exposes sanitized storeHost and never leaks credentia
       version: "1.9.0",
       storeHost: "my-db.upstash.io",
       defaultProject: "@acme/app",
+      gitCheckProject: null,
       readonly: false,
     });
     assert.equal(JSON.stringify(res.data).includes("secret-pass"), false);
@@ -458,4 +463,122 @@ test("hardening: special keys, raw ctx save, invalid keys, corrupt gzip skillpac
   } finally {
     await handle.close();
   }
+});
+
+test("viewer API /api/branches/git-status handles non-git, readonly git check, and failure cleanly", async () => {
+  const store = createMemoryStore();
+
+  // Outside git -> 400 NOT_IN_GIT
+  const noGitHandle = await startViewerServer({
+    store,
+    storeUrl: "https://example.upstash.io",
+    version: "1.10.1",
+    port: 0,
+  });
+  try {
+    const info = await apiJson(noGitHandle, "GET", "/api/info");
+    assert.equal(info.data.gitCheckProject, null);
+    const gitRes = await apiJson(noGitHandle, "GET", "/api/branches/git-status");
+    assert.equal(gitRes.status, 400);
+    assert.equal(gitRes.data.error.code, "NOT_IN_GIT");
+  } finally {
+    await noGitHandle.close();
+  }
+
+  // Inside git + --readonly -> 200 allowed
+  const gitHandle = await startViewerServer({
+    store,
+    storeUrl: "https://example.upstash.io",
+    version: "1.10.1",
+    port: 0,
+    gitProject: "ctxbin",
+    readonly: true,
+    checkGitRemoteBranches: async () => ["feat/live", "main"],
+  });
+  try {
+    const info = await apiJson(gitHandle, "GET", "/api/info");
+    assert.equal(info.data.gitCheckProject, "ctxbin");
+    const gitRes = await apiJson(gitHandle, "GET", "/api/branches/git-status");
+    assert.equal(gitRes.status, 200);
+    assert.equal(gitRes.data.project, "ctxbin");
+    assert.equal(gitRes.data.remote, "origin");
+    assert.deepEqual(gitRes.data.remoteBranches, ["feat/live", "main"]);
+    assert.ok(gitRes.data.checkedAt);
+  } finally {
+    await gitHandle.close();
+  }
+
+  // Failure -> 502 NETWORK
+  const failHandle = await startViewerServer({
+    store,
+    storeUrl: "https://example.upstash.io",
+    version: "1.10.1",
+    port: 0,
+    gitProject: "ctxbin",
+    checkGitRemoteBranches: async () => {
+      throw new CtxbinError("NETWORK", "git ls-remote origin failed: offline");
+    },
+  });
+  try {
+    const gitRes = await apiJson(failHandle, "GET", "/api/branches/git-status");
+    assert.equal(gitRes.status, 502);
+    assert.equal(gitRes.data.error.code, "NETWORK");
+  } finally {
+    await failHandle.close();
+  }
+});
+
+test("parseLsRemoteHeads, sanitizeGitError, and buildResumePrompt handle edge cases safely", () => {
+  const sample = [
+    "aaaa1111\trefs/heads/main",
+    "bbbb2222\trefs/heads/feat/viewer-ui",
+    "cccc3333\trefs/tags/ctxbin@1.10.0",
+    "dddd4444\trefs/heads/feat/viewer-ui",
+    "invalid-line-without-tab",
+    "",
+  ].join("\r\n");
+  assert.deepEqual(parseLsRemoteHeads(sample), ["feat/viewer-ui", "main"]);
+
+  // Redact embedded remote credentials and bound stderr length
+  const leakedErr =
+    "fatal: unable to access 'https://alice:ghp_TOPSECRET123@github.com/org/repo.git/': Failed to connect";
+  const safeErr = sanitizeGitError(leakedErr);
+  assert.equal(safeErr.includes("ghp_TOPSECRET123"), false);
+  assert.equal(safeErr.includes("alice"), false);
+  assert.ok(safeErr.includes("https://***@github.com/org/repo.git/"));
+  assert.ok(sanitizeGitError("x".repeat(500)).length <= 300);
+
+  assert.equal(
+    buildResumePrompt({ key: "ctxbin/feat/viewer", hasCtx: true }),
+    "Run `npx ctxbin ctx load ctxbin/feat/viewer` and continue from # next."
+  );
+  assert.equal(
+    buildResumePrompt({ key: "plain-memo", hasCtx: true }),
+    "Run `npx ctxbin ctx load plain-memo` and continue from # next."
+  );
+  assert.equal(
+    buildResumePrompt({ key: "@acme/app/feat/a b", hasCtx: true }),
+    "Run `npx ctxbin ctx load '@acme/app/feat/a b'` and continue from # next."
+  );
+  assert.equal(
+    buildResumePrompt({ key: "proj/feat/`id`;$(x)'q", hasCtx: true }),
+    "Run ``npx ctxbin ctx load 'proj/feat/`id`;$(x)'\\''q'`` and continue from # next."
+  );
+  assert.equal(
+    buildResumePrompt({
+      key: "ctxbin/feat/no-ctx",
+      hasCtx: false,
+      branch: "feat/no-ctx",
+      desc: "Add resume\nbutton",
+    }),
+    "Continue work on branch feat/no-ctx (Add resume button). Run `npx ctxbin branch load ctxbin/feat/no-ctx` for branch details."
+  );
+  assert.equal(
+    buildResumePrompt({
+      key: "ctxbin/feat/no-desc",
+      hasCtx: false,
+      branch: "feat/no-desc",
+    }),
+    "Continue work on branch feat/no-desc. Run `npx ctxbin branch load ctxbin/feat/no-desc` for branch details."
+  );
 });

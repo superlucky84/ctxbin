@@ -22,3 +22,9 @@ Use a dedicated test Upstash store (or mock store) before running mutation check
   Pass: `ctxbin viewer` and its flags (`--port`, `--no-open`, `--project`, `--readonly`) are documented accurately.
 - [ ] **M-10 (Package smoke test)**: Run `npm pack` and test `ctxbin viewer --no-open` from an isolated directory outside the repo checkout.
   Pass: `dist/viewer/app.js` and `dist/viewer/app.css` are resolved properly from the installed package and the UI loads in a browser without missing assets.
+- [ ] **M-11 (Bidirectional `Contexts` ↔ `Branches` linking & non-git keys)**: Open `Contexts` with keys linked to `active` branches, `done` branches, and unlinked/non-git keys (e.g., `memo`). Filter by `Active` / `Done` / `Unlinked`, click `Open branch →` on a linked context, and click `+ Track branch` on an unlinked `<project>/<branch>` context.
+  Pass: Status badges and filters match `Branches`; `Open branch →` jumps to that exact branch; `+ Track branch` creates the branch record cleanly; plain non-git keys without `/` show no errors and do not offer invalid branch tracking.
+- [ ] **M-12 (One-click `Copy resume` prompt)**: Click `Copy resume` on both a `ctx` detail view and a `branch` detail view (with and without linked `ctx`, including in `--readonly` mode).
+  Pass: Clipboard receives a concise, valid `npx ctxbin ctx load <key>` (or `branch load <key>`) instruction usable with or without git.
+- [ ] **M-13 (Progressive-enhancement `Check git`)**: Launch `ctxbin viewer` inside a git repo with branches from both the current project and another project, then launch it again outside any git repo (e.g. `/tmp`).
+  Pass: Outside git, `Check git` is hidden; inside git, clicking `Check git` flags only current-project branches missing from `origin` with `gone?`, leaves other projects unmarked, never prompts for credentials, and never deletes anything.

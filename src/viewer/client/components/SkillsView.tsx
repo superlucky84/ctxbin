@@ -1,6 +1,7 @@
 import { mount, mountCallback, updateCallback } from "lithent";
 import type { ViewerSkillItemResponse } from "../../shared";
 import { isSafeHttpUrl } from "../../markdown-parser";
+import { shellQuoteArg } from "../../resume";
 import { fetchSkillItem } from "../api";
 import { copyText, formatBytes } from "../format";
 import { MarkdownPane } from "./MarkdownPane";
@@ -11,11 +12,6 @@ export interface SkillsViewProps {
   refreshVersion: number;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
-}
-
-function shellQuoteArg(value: string): string {
-  if (/^[A-Za-z0-9._/@:-]+$/.test(value)) return value;
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 export const SkillsView = mount<SkillsViewProps>((renew, initialProps) => {

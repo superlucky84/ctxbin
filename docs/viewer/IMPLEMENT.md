@@ -179,14 +179,91 @@ Files:
 - `docs/viewer/DESIGN.md` (modified)
 - `docs/viewer/IMPLEMENT.md` (modified)
 
+## Phase 9 — Bidirectional links, resume prompt, and progressive `Check git`: done
+
+Refs: RQ-11, RQ-12, RQ-13, DC-10, DC-11, DC-12, M-11, M-12, M-13
+
+- Entry: Phase 8 released in `ctxbin@1.10.1`, feature branch `feat/viewer-enhancements` created, `REQUIREMENTS.md` / `DESIGN.md` / `MANUAL_TEST_CHECKLIST.md` and `docs/TODO.md` updated.
+- [x] Extend `src/viewer/shared.ts` with `gitCheckProject` on `ViewerInfo` and `ViewerGitStatusResponse`.
+- [x] Implement `GET /api/branches/git-status` in `src/viewer/api.ts` + `src/viewer/git-check.ts` (`git ls-remote --heads origin`, `GIT_TERMINAL_PROMPT=0`, 10s timeout, injectable test hook, `400 NOT_IN_GIT` outside git, `502 NETWORK` on git failure, allowed in `--readonly`).
+- [x] Wire `gitRepoRoot` and `gitProject` from `tryGetGitContext()` in `src/cli.ts` into `startViewerServer`.
+- [x] Add `buildResumePrompt` helper in `src/viewer/resume.ts` and `Copy resume` button in both `BranchesView` and `ContextsView`.
+- [x] Add bidirectional `Contexts` ↔ `Branches` linking in `App.tsx`, `ContextsView.tsx`, and `BranchesView.tsx` (status pills `active`/`done`, link filter `All`/`Active`/`Done`/`Unlinked`, `Open branch →`, inline `+ Track branch` form for valid unlinked `<project>/<branch>` keys).
+- [x] Add manual `Check git` button in `BranchesView.tsx` (hidden when `gitCheckProject === null`), tagging only current-project branches absent from `origin` with a non-destructive `gone?` pill.
+- Baseline: `pnpm typecheck`, `pnpm test`, and `dist/viewer/` bundle size <= 60 KB uncompressed.
+- Exit: All three enhancements work cleanly in both git and non-git environments with zero false positives.
+
+Files:
+- `docs/TODO.md` (added)
+- `docs/viewer/REQUIREMENTS.md` (modified)
+- `docs/viewer/DESIGN.md` (modified)
+- `docs/viewer/MANUAL_TEST_CHECKLIST.md` (modified)
+- `docs/viewer/IMPLEMENT.md` (modified)
+- `tsconfig.viewer.json` (modified)
+- `src/cli.ts` (modified)
+- `src/index.ts` (modified)
+- `src/viewer/shared.ts` (modified)
+- `src/viewer/git-check.ts` (added)
+- `src/viewer/resume.ts` (added)
+- `src/viewer/api.ts` (modified)
+- `src/viewer/server.ts` (modified)
+- `src/viewer/client/api.ts` (modified)
+- `src/viewer/client/styles.css` (modified)
+- `src/viewer/client/components/App.tsx` (modified)
+- `src/viewer/client/components/BranchesView.tsx` (modified)
+- `src/viewer/client/components/ContextsView.tsx` (modified)
+- `src/viewer/client/components/SkillsView.tsx` (modified)
+
+## Phase 10 — Test Hardening (enhancements): done
+
+Refs: RQ-11, RQ-12, RQ-13, DC-10, DC-11, DC-12, M-11, M-12, M-13
+
+- Entry: Phase 9 complete.
+- [x] Add unit tests for `parseLsRemoteHeads`, `sanitizeGitError`, `GET /api/branches/git-status` (outside git `400`, mock remote branches + `--readonly` allowed, error `502`), and `gitCheckProject` in `/api/info`.
+- [x] Add unit tests for `buildResumePrompt` (standard keys, plain non-git keys, scoped keys, backticks/single quotes/shell metacharacters, multiline descriptions, branch without ctx).
+- [x] Verify `dist/viewer/` stays within the 60 KB uncompressed budget and `package.json#dependencies` stays unchanged.
+- Baseline: `pnpm typecheck` and `pnpm test` pass with 0 failures.
+- Exit: Edge cases across git/non-git repos, readonly mode, and special keys are covered.
+
+Files:
+- `tests/viewer-api.test.js` (modified)
+- `docs/viewer/IMPLEMENT.md` (modified)
+
+## Phase 11 — Integration Test & Docs (enhancements): done
+
+Refs: RQ-11, RQ-12, RQ-13, M-11, M-12, M-13
+
+- Entry: Phase 10 complete.
+- [x] Add end-to-end test spawning `ctxbin viewer` inside a temporary git repo with a bare `origin` remote and exercising `GET /api/branches/git-status` (detecting present branches and verifying disappearance after `git push origin --delete`), plus spawning outside git to verify `gitCheckProject === null`.
+- [x] Run real headless Chrome smoke test verifying bidirectional `Contexts` ↔ `Branches` navigation, `+ Track branch`, `Copy resume`, and `Check git` `gone?` badge scoped strictly to current project.
+- [x] Update `README.md` and `docs/src/pages/ViewerCommand.tsx` (EN/KO) with the new viewer capabilities.
+- Baseline: `pnpm typecheck`, `pnpm test`, `pnpm --dir docs exec tsc --noEmit && pnpm --dir docs build --emptyOutDir` all pass.
+- Exit: Feature branch verified end-to-end and ready for commit/review/release.
+
+Files:
+- `tests/viewer-integration.test.js` (modified)
+- `README.md` (modified)
+- `docs/src/pages/ViewerCommand.tsx` (modified)
+- `docs/viewer/IMPLEMENT.md` (modified)
+
 ---
 
 ## Handoff
 
-- Done: Phases 1–8 merged into `main` and released in `ctxbin@1.10.0`.
-- Next: Run optional manual browser checks (`docs/viewer/MANUAL_TEST_CHECKLIST.md`) against a live Upstash store.
+- Done: Phases 1–8 shipped in `ctxbin@1.10.1`. Phases 9–11 (bidirectional `Contexts` ↔ `Branches` linking, one-click `Copy resume`, progressive-enhancement `Check git`, and `docs/TODO.md` backlog) implemented and verified on `feat/viewer-enhancements`.
+- Next: Review/commit `feat/viewer-enhancements`, merge into `main`, and release as `ctxbin@1.11.0` when ready.
 - Blockers: none.
-- Base commit: `b648927789bf3cd8a06ff4b72ec32086fc415292` (`ctxbin@1.9.0`).
+- Base commit: `89d9292` (`ctxbin@1.10.1`).
+
+## Validation record — 2026-12-30 (Phases 9–11)
+
+Environment: macOS, Node, pnpm, Headless Chrome.
+
+- `pnpm typecheck`: passed (0 errors across root & viewer tsconfigs).
+- `pnpm test`: 141 cases, 139 passed, 0 failed, 2 existing environment skips.
+- `pnpm --dir docs exec tsc --noEmit && pnpm --dir docs build --emptyOutDir`: passed (0 errors).
+- Viewer bundle size: `dist/viewer/app.js` 46.96 KB + `dist/viewer/app.css` 9.61 KB = 56.57 KB uncompressed (<= 60 KB budget); `package.json#dependencies` unchanged (`smol-toml`, `tar`, `yaml`).
+- Real Headless Chrome smoke test: verified `Check git` flags only current-project missing branches (`gone: true` on `ctxbin/feat/merged`, `gone: false` on `ctxbin/feat/live` and `other/feat/remote-other`), non-git `plain-memo` shows `Copy resume` without `+ Track branch`, and `+ Track branch` -> `Open branch →` jumps cleanly to `Branches` with 0 console errors.
 
 ## Validation record — 2026-12-30
 

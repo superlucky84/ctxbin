@@ -18,6 +18,8 @@ Module layout:
 - `src/viewer/server.ts` — Local `node:http` server lifecycle, static asset serving, HTML shell rendering with per-session CSRF token, security headers, Host/Origin/token guards, graceful shutdown.
 - `src/viewer/api.ts` — JSON API handlers mapping `/api/*` endpoints to `Store` and domain functions (`branch`, `ctx`, `skill`, `agent`), plus safe `skillpack` entry inspection.
 - `src/viewer/open-browser.ts` — Cross-platform default browser launcher (`open` on macOS, `xdg-open` on Linux, `cmd /c start` on Windows) with best-effort failure handling (never crashes the server if no GUI browser exists).
+- `src/viewer/git-check.ts` — Non-interactive `git ls-remote --heads origin` runner (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, SSH `BatchMode=yes`), ref parser, and credential-redacting stderr sanitizer.
+- `src/viewer/resume.ts` — Shared POSIX shell quoting and Markdown-safe resume prompt builder.
 - `src/viewer/shared.ts` — Shared request/response TypeScript types used by both the Node API and the Lithent client.
 - `src/viewer/markdown-parser.ts` — Pure, zero-dependency, XSS-safe Markdown block/inline AST parser shared between the browser renderer and Node tests.
 - `src/viewer/client/` — Lightweight `lithent` SPA:
@@ -95,8 +97,9 @@ HTTP status mapping:
 
 | Method | Path | Mode | Description |
 | --- | --- | --- | --- |
-| `GET` | `/api/info` | Read | `{ version, storeHost, defaultProject, readonly }` |
+| `GET` | `/api/info` | Read | `{ version, storeHost, defaultProject, gitCheckProject, readonly }` |
 | `GET` | `/api/branches` | Read | Query: `project`, `status`. Calls `listBranches(store, { all: true })`, extracts all distinct project names, then applies optional filters. Returns `{ items, projects, warnings }`. |
+| `GET` | `/api/branches/git-status` | Read | Manual git check for the current repository only (`git ls-remote --heads origin` with `GIT_TERMINAL_PROMPT=0`, 10s timeout). Returns `{ project, remote, remoteBranches, checkedAt }`, `400 NOT_IN_GIT` when started outside git, or `502 NETWORK` on remote/auth failure. |
 | `POST` | `/api/branches` | Write | Body: `{ key, desc, status?, by? }`. Calls `setBranch(store, key, ...)`. Returns `{ key, record }`. |
 | `POST` | `/api/branches/done` | Write | Body: `{ key, desc?, by? }`. Calls `markBranchDone(store, key, ...)`. Returns `{ key, record }`. |
 | `DELETE` | `/api/branches?key=...&withCtx=0\|1` | Write | Calls `deleteBranch(store, key, { withCtx })`. Returns `{ deleted: true, key, withCtx }`. |
@@ -123,7 +126,7 @@ When inspecting a `skillpack` item in `GET /api/skills/item`:
 ### Build & Packaging
 
 - Add `lithent` (`^1.31.2`) to root `devDependencies` ONLY.
-- Add `tsconfig.viewer.json` extending/mirroring strict TS settings with `lib: ["DOM", "DOM.Iterable", "ES2022"]`, `jsx: "react-jsx"`, `jsxImportSource: "lithent"`, `include: ["src/viewer/client", "src/viewer/shared.ts", "src/viewer/markdown-parser.ts"]`.
+- Add `tsconfig.viewer.json` extending/mirroring strict TS settings with `lib: ["DOM", "DOM.Iterable", "ES2022"]`, `jsx: "react-jsx"`, `jsxImportSource: "lithent"`, `include: ["src/viewer/client", "src/viewer/shared.ts", "src/viewer/markdown-parser.ts", "src/viewer/resume.ts"]`.
 - Update root `tsconfig.json` to exclude `src/viewer/client` so Node server code remains strictly typed without DOM globals.
 - Update `tsup.config.ts` to export a multi-config array:
   1. Existing Node CJS build (`src/cli.ts`, `src/index.ts` -> `dist/`).
@@ -179,3 +182,12 @@ When inspecting a `skillpack` item in `GET /api/skills/item`:
 - [x] **DC-9 (Documentation placement & language)**: Store canonical docs in `docs/viewer/` written in English, matching `docs/branch-tracking/` and `docs/local-sync/`.
   - Rationale: Confirmed by user; maintains repository consistency.
   - Validated by: Doc review in Phase 1.
+- [x] **DC-10 (Bidirectional `Contexts` ↔ `Branches` join on client)**: Join `ctx` keys with the already-loaded `branches` list in the UI to show `active` / `done` / `unlinked` status, link filters, `Open branch →`, and inline `+ Track branch` creation.
+  - Rationale: Zero extra Redis requests; works seamlessly for non-git keys (which simply appear unlinked without errors).
+  - Validated by: `tests/viewer-api.test.js`, headless browser smoke check, `M-11`.
+- [x] **DC-11 (Git-agnostic resume prompt)**: `Copy resume` copies `Run \`npx ctxbin ctx load <key>\` and continue from # next.` when a `ctx` exists (or a `ctxbin branch load <key>` prompt for branches without `ctx`), quoting keys only when shell-special characters appear.
+  - Rationale: Works uniformly across git and non-git keys without forcing `git checkout`.
+  - Validated by: Unit tests + `M-12`.
+- [x] **DC-12 (Progressive-enhancement manual `Check git`)**: Run `git ls-remote --heads origin` strictly on manual user click, strictly scoped to the current local git repo's `gitCheckProject`, with `GIT_TERMINAL_PROMPT=0`; hide the control outside git repos and never mark branches from other projects as `gone?`.
+  - Rationale: Works across GitHub, GitLab, and corporate remotes with zero false positives across multi-environment stores and zero impact on non-git usage.
+  - Validated by: `tests/viewer-api.test.js`, `tests/viewer-integration.test.js`, `M-13`.

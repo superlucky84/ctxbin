@@ -18,6 +18,7 @@ import { detectSkillValueType } from "../value";
 import { parseSkillrefValue } from "../skillref";
 import { listTarEntries } from "../tar-utils";
 import { MAX_SKILLPACK_BYTES, SKILLPACK_HEADER } from "../constants";
+import { listOriginBranches } from "./git-check";
 import type {
   ViewerBranchDeleteResponse,
   ViewerBranchMutationResponse,
@@ -25,6 +26,7 @@ import type {
   ViewerCtxListResponse,
   ViewerDeleteResponse,
   ViewerErrorBody,
+  ViewerGitStatusResponse,
   ViewerInfo,
   ViewerKeysResponse,
   ViewerSkillItemResponse,
@@ -39,6 +41,9 @@ export interface ViewerApiContext {
   version: string;
   storeHost: string;
   defaultProject: string | null;
+  gitRepoRoot?: string | null;
+  gitProject?: string | null;
+  checkGitRemoteBranches?: () => Promise<string[]>;
   readonly: boolean;
 }
 
@@ -284,13 +289,41 @@ export async function handleApiRequest(
       if (method !== "GET") {
         throw new ViewerApiError(405, "METHOD_NOT_ALLOWED", "expected GET");
       }
+      const hasGitCheck = Boolean(
+        ctx.gitProject && (ctx.gitRepoRoot || ctx.checkGitRemoteBranches)
+      );
       const info: ViewerInfo = {
         version: ctx.version,
         storeHost: ctx.storeHost,
         defaultProject: ctx.defaultProject,
+        gitCheckProject: hasGitCheck ? ctx.gitProject! : null,
         readonly: ctx.readonly,
       };
       sendJson(res, 200, info);
+      return;
+    }
+
+    if (pathname === "/api/branches/git-status") {
+      if (method !== "GET") {
+        throw new ViewerApiError(405, "METHOD_NOT_ALLOWED", "expected GET");
+      }
+      if (!ctx.gitProject || (!ctx.gitRepoRoot && !ctx.checkGitRemoteBranches)) {
+        throw new ViewerApiError(
+          400,
+          "NOT_IN_GIT",
+          "viewer was not started inside a git repository"
+        );
+      }
+      const remoteBranches = ctx.checkGitRemoteBranches
+        ? await ctx.checkGitRemoteBranches()
+        : await listOriginBranches(ctx.gitRepoRoot!);
+      const payload: ViewerGitStatusResponse = {
+        project: ctx.gitProject,
+        remote: "origin",
+        remoteBranches,
+        checkedAt: new Date().toISOString(),
+      };
+      sendJson(res, 200, payload);
       return;
     }
 
