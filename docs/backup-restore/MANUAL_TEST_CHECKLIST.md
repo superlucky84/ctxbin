@@ -27,3 +27,9 @@ Use a disposable store. These commands do not install Claude/Codex definitions.
 - [ ] Test file permissions/atomic replacement on Windows and interruption recovery
   in a disposable environment. Pass: any incomplete restore is reported/inspectable;
   the backup remains available for retry. No crash-atomicity guarantee is claimed.
+- [ ] Run `ctxbin backup --all --file ./full.json` and `ctxbin backup --include branch --include ctx --file ./work.json` on a disposable store containing all 4 hashes.
+  Pass: `full.json` writes `version: 2` with all 4 resources; `work.json` contains only `branch` and `ctx`; default `ctxbin backup --file ./sa.json` still writes `version: 1` with `skill` and `agent` only.
+- [ ] Run `ctxbin restore --file ./full.json --only branch --dry-run` and `--only ctx`.
+  Pass: only the selected resource is read/restored while other remote hashes remain untouched; requesting a resource absent from `sa.json` (e.g. `--only branch`) fails with `INVALID_INPUT` before remote access.
+- [ ] Run `ctxbin help` and inspect bundled `ctxbin` / `ctxbin-branch` skills after `ctxbin agents install --ext branch --dry-run`.
+  Pass: agents can see exact `backup --all`, `backup --include`, and `restore --only --dry-run` usage.

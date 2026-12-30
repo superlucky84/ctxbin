@@ -51,7 +51,7 @@ See the [sync command guide](https://superlucky84.github.io/ctxbin/#/commands/sy
 - Global bundled `ctxbin` skill installer (`agents install`) for Claude Code, Codex, and Antigravity (no remote store required)
 - Remote-to-local skill/agent installation for Claude Code, Codex, and Antigravity (`sync`)
 - Select individual remote skills/agents with repeatable `--skill` / `--agent` flags
-- Original-value skill/agent backup and remote recovery (`backup` / `restore`)
+- Original-value local JSON backup and remote recovery (`backup` / `restore`: skills/agents by default, `--all` for full store, `--include` / `--only` per resource)
 - Optional branch tracking extension (`agents install --ext branch` and `branch set/done/load/list/delete`)
 - Local web viewer (`viewer`) to browse and manage `branch`, `ctx`, `skill`, and `agent` entries from `127.0.0.1`
 
@@ -325,33 +325,46 @@ to the remote sync list.
 See [feature design](docs/local-sync/DESIGN.md) and
 [release checks](docs/local-sync/MANUAL_TEST_CHECKLIST.md).
 
-## Remote skill/agent backup and recovery
+## Remote data backup and recovery (`backup` / `restore`)
 
 Backup preserves ctxbin data for recovery and does not install client definitions.
-It exports every skill/agent key and original value into one JSON file; ctx and
-store credentials are excluded. Skillpacks include stored bundles/assets. Skillrefs
-retain stored references only, without downloading external repository files.
+By default it exports every `skill` and `agent` key and original value (`version: 1`)
+without touching `branch` or `ctx`. Pass `--all` to capture all four hashes
+(`skill`, `agent`, `branch`, `ctx`; `version: 2`) or repeatable `--include <resource>`
+to back up only selected resources. Store credentials are never written. Skillpacks
+include stored bundles/assets; skillrefs retain stored references only, without
+downloading external repository files.
 
 ```bash
+# Default: skills and agents only (v1)
 npx ctxbin backup --file ./backups/ctxbin.json
-npx ctxbin restore --file ./backups/ctxbin.json --dry-run
-npx ctxbin restore --file ./backups/ctxbin.json
+
+# Full store snapshot: skill + agent + branch + ctx (v2)
+npx ctxbin backup --all --file ./backups/ctxbin-full.json
+
+# Selected resources only: branch + ctx (v2)
+npx ctxbin backup --include branch --include ctx --file ./backups/work-state.json
+
+# Preview and restore (supports both v1 and v2; optional repeatable --only <resource>)
+npx ctxbin restore --file ./backups/ctxbin-full.json --dry-run
+npx ctxbin restore --file ./backups/ctxbin-full.json --only skill --only agent
+npx ctxbin restore --file ./backups/ctxbin-full.json
 ```
 
-The backup has a versioned schema, timestamp, source URL digest, and payload
-checksum. Original metadata/frontmatter and legacy values are kept exactly.
+The backup has a versioned schema (`1` or `2`), timestamp, source URL digest, and payload
+checksum. Original metadata/frontmatter, branch JSON, and legacy values are kept exactly.
 Existing backup files require `backup --force` to replace; a complete file is
 published with private permissions after capture succeeds.
-Even force cannot replace a valid other-store backup or empty a previously populated
-skill/agent resource; retain those snapshots under a new filename. On drives without
+Even force cannot replace a valid other-store backup or empty/omit a previously populated
+resource; retain those snapshots under a new filename. On drives without
 hard-link support, the error explains how to use explicit force/staged rename or
 choose another directory. Leading UTF-8 BOMs are accepted; ordering is locale-independent.
 
-Restore validates the file before remote access, then creates missing keys and
-skips identical values. Conflicting existing values require `restore --force`;
+Restore validates the file (and any `--only` selectors) before remote access, then creates
+missing keys and skips identical values. Conflicting existing values require `restore --force`;
 preview reports replacements without writing. Remote names absent from the file
 remain. Recovery targets the currently configured store, including a new store.
-No fresh savedAt/by metadata is injected. No target, selection, or prune flags apply.
+No fresh savedAt/by metadata is injected. No target, sync selector, or prune flags apply.
 
 Restore rechecks changed keys and attempts rollback on ordinary failures. Incomplete
 rollback is reported; the backup remains available.

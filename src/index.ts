@@ -12,8 +12,26 @@ export { syncResources, syncSourceId } from "./sync";
 export type { SyncOptions, SyncAction } from "./sync";
 export { normalizeSkillMarkdown, renderAgentMarkdown, validateInstallName, SYNC_TARGETS } from "./install-format";
 export type { SyncTarget } from "./install-format";
-export { backupResources, parseResourceBackup, readResourceBackup, restoreResources } from "./backup";
-export type { ResourceBackup, RestoreAction } from "./backup";
+export {
+  ALL_BACKUP_RESOURCES,
+  DEFAULT_BACKUP_RESOURCES,
+  isBackupResource,
+  resolveBackupResources,
+  resolveRestoreOnly,
+  selectRestoreResources,
+  backupResources,
+  parseResourceBackup,
+  readResourceBackup,
+  restoreResources,
+} from "./backup";
+export type {
+  BackupResource,
+  BackupResult,
+  ResourceBackup,
+  ResourceBackupV1,
+  ResourceBackupV2,
+  RestoreAction,
+} from "./backup";
 export { createStore } from "./store";
 export type { Store } from "./store";
 export {

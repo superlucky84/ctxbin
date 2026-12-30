@@ -55,8 +55,8 @@ or install this bundled `ctxbin` skill locally via `agents install`.
 | `skill save/load/list/delete` | Manage remote Markdown, directory bundles, and GitHub references |
 | `agents install [--ext branch]` | Install bundled `ctxbin` skill locally (add `--ext branch` for optional branch tracking skill) |
 | `sync --target claude\|codex\|antigravity\|all` | Install all or explicitly selected remote skills/agents locally |
-| `backup --file <path>` | Export all remote skills/agents as original stored values |
-| `restore --file <path>` | Recover backed-up values into the configured remote store |
+| `backup --file <path> [--all \| --include <res>]` | Export remote skills/agents (default), all 4 hashes (`--all`), or selected resources (`skill`, `agent`, `branch`, `ctx`) |
+| `restore --file <path> [--only <res>]` | Recover backed-up values (all or selected `--only` resources) into the configured remote store |
 | `viewer [--port] [--no-open] [--project] [--readonly]` | Launch a local interactive web UI (`127.0.0.1`) for human users to inspect and manage Redis entries |
 | `help` | Print this bundled guide without remote access |
 | `init` | Configure remote-store credentials interactively |
@@ -317,31 +317,49 @@ Malformed metadata/options return `INVALID_INPUT`; unsafe names/destinations ret
 action output appears only after successful validation/apply. Preview has the same
 validation and network error behavior.
 
-## Back up and restore remote skills/agents
+## Back up and restore remote data (`backup` / `restore`)
 
 Backup is for recovering ctxbin data, separate from installing client definitions.
-It always exports all skill/agent entries and does not include ctx or credentials.
+By default it exports `skill` and `agent` entries (`version: 1`) without touching `branch` or `ctx`.
+Pass `--all` for a full-store snapshot (`skill`, `agent`, `branch`, `ctx`; `version: 2`) or repeatable `--include <resource>` (`skill`, `agent`, `branch`, `ctx`) for a selected subset. Credentials are never written to backup files.
 
 ```bash
+# Default: skills and agents only (v1 format)
 npx ctxbin backup --file ./backups/ctxbin.json
-# Preview recovery into the currently configured store
-npx ctxbin restore --file ./backups/ctxbin.json --dry-run
-npx ctxbin restore --file ./backups/ctxbin.json
+
+# Full store snapshot: skill, agent, branch, and ctx (v2 format)
+npx ctxbin backup --all --file ./backups/ctxbin-full.json
+
+# Working state only: branch and ctx (v2 format)
+npx ctxbin backup --include branch --include ctx --file ./backups/work-state.json
+
+# Preview recovery into the currently configured store (works for both v1 and v2)
+npx ctxbin restore --file ./backups/ctxbin-full.json --dry-run
+npx ctxbin restore --file ./backups/ctxbin-full.json
+
+# Restore only selected resources from a backup (e.g. avoid overwriting newer ctx/branch)
+npx ctxbin restore --file ./backups/ctxbin-full.json --only skill --only agent --dry-run
+npx ctxbin restore --file ./backups/ctxbin-full.json --only branch --only ctx
 ```
 
-- Backup accepts --file and optional --force. Existing files require force to replace;
+Agent guidance for backup/restore:
+- If the user asks to back up "everything", "all data", or mentions branches/contexts, use `npx ctxbin backup --all --file <path>` (or `--include branch --include ctx` if they want only working state).
+- If the user asks to back up skills/agents (or does not specify branches/contexts), default `npx ctxbin backup --file <path>` keeps static assets separate from ephemeral work state.
+- Always preview with `restore --dry-run` first, and prefer `--only <resource>` when restoring into an active store so stale `branch`/`ctx` snapshots do not accidentally overwrite newer work.
+
+- Backup accepts `--file`, optional `--force`, and either `--all` or repeatable `--include <skill|agent|branch|ctx>` (cannot combine `--all` and `--include`). Existing files require `--force` to replace;
   new files have private permissions and are published only after complete capture.
-  Force cannot replace a valid other-store backup or empty a previously populated
+  Force cannot replace a valid other-store backup or empty/omit a previously populated
   resource; choose a new filename. Unsupported hard links report an error; explicit
   force uses staged rename after checking the destination.
-- The JSON file includes format/version, creation time, a source URL digest, raw
-  resource entries, and a checksum. Values retain original metadata/frontmatter.
+- The JSON file includes format/version (`1` for default `skill`+`agent`, `2` for `--all`/`--include`), creation time, a source URL digest, raw
+  resource entries, and a checksum. Values retain original metadata/frontmatter and branch JSON.
   Skillpacks include stored bundles/assets; skillrefs include pointers only, without
   downloading GitHub files. Native installation name/format checks do not apply.
   A leading UTF-8 BOM is accepted; new entry ordering is independent of locale.
-- Restore accepts --file, --dry-run, and --force. Schema/checksum validation precedes
-  remote access. It creates missing names, skips identical values, and preserves
-  remote names outside the backup. Different existing values require --force; preview
+- Restore accepts `--file`, `--dry-run`, `--force`, and repeatable `--only <skill|agent|branch|ctx>`. Schema/checksum and `--only` validation precede
+  remote access (requesting a resource absent from the file fails with `INVALID_INPUT`). It creates missing names, skips identical values, and preserves
+  remote names outside the backup. Different existing values require `--force`; preview
   reports replacements without writing. Backup source identity does not restrict recovery
   into a different configured store. Restore never injects fresh savedAt/by metadata.
 - Restore rechecks changed keys and attempts rollback on ordinary apply failures.
@@ -350,10 +368,10 @@ npx ctxbin restore --file ./backups/ctxbin.json
   and reports all unresolved keys, avoiding a separate timeout for each remaining key.
   Process interruption, network outage, and concurrent writes are not transaction-atomic.
   Avoid editing the store during capture/recovery; cross-hash reads are not one snapshot.
-- These commands use no target, selectors, prune, or native installation directories.
-  Backup file output is backup/path/skill-count/agent-count; restore output is
-  create|replace|unchanged/resource/name, tab-separated, with JSON-quoted paths/names.
-  Preview prefixes restore actions with dry-run. Errors use existing CTXBIN_ERR codes.
+- These commands use no target, sync selectors, prune, or native installation directories.
+  Default v1 backup output is `backup\t<path>\t<skill-count>\t<agent-count>`; v2 output is `backup\t<path>\t<resource>=<count>...`; restore output is
+  `create|replace|unchanged\t<resource>\t<name>`, tab-separated, with JSON-quoted paths/names.
+  Preview prefixes restore actions with `dry-run`. Errors use existing `CTXBIN_ERR` codes.
 
 Use a new filename for each retained backup. If you intentionally replace a backup
 file or conflicting remote values, repeat the relevant command with --force.

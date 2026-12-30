@@ -3,7 +3,7 @@
 Optional extension skill for `ctxbin`. Install this skill only when you want AI coding agents to track active and completed working branches in `ctxbin`'s dedicated `branch` namespace.
 
 ## Sandbox/Network Policy
-All `ctxbin branch` commands (`set`, `done`, `load`, `list`, `delete`) require outbound HTTPS to the configured Upstash store (`CTXBIN_STORE_URL` / `CTXBIN_STORE_TOKEN` or `~/.ctxbin/config.json`).
+All `ctxbin branch` commands (`set`, `done`, `load`, `list`, `delete`) and `backup`/`restore` require outbound HTTPS to the configured Upstash store (`CTXBIN_STORE_URL` / `CTXBIN_STORE_TOKEN` or `~/.ctxbin/config.json`).
 Run them in a network-enabled / `unrestricted` environment — do not retry in a network-blocked sandbox.
 
 ## Purpose
@@ -29,6 +29,12 @@ npx ctxbin branch load
 # Explicitly remove a tracked branch record after user review (optional --with-ctx)
 npx ctxbin branch delete my-project/feat/scroll
 npx ctxbin branch delete my-project/feat/scroll --with-ctx
+
+# Back up branches + contexts (or entire store with --all) to a local JSON file
+npx ctxbin backup --include branch --include ctx --file ./backups/work-state.json
+npx ctxbin backup --all --file ./backups/ctxbin-full.json
+npx ctxbin restore --file ./backups/work-state.json --dry-run
+npx ctxbin restore --file ./backups/ctxbin-full.json --only branch --dry-run
 ```
 
 ## Branch Name Used in the Key
