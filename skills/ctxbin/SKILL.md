@@ -57,6 +57,7 @@ or install this bundled `ctxbin` skill locally via `agents install`.
 | `sync --target claude\|codex\|antigravity\|all` | Install all or explicitly selected remote skills/agents locally |
 | `backup --file <path>` | Export all remote skills/agents as original stored values |
 | `restore --file <path>` | Recover backed-up values into the configured remote store |
+| `viewer [--port] [--no-open] [--project] [--readonly]` | Launch a local interactive web UI (`127.0.0.1`) for human users to inspect and manage Redis entries |
 | `help` | Print this bundled guide without remote access |
 | `init` | Configure remote-store credentials interactively |
 
@@ -451,6 +452,10 @@ npx ctxbin agents install --ext branch --no-instructions
 - A global `--ext` install also maintains a marked reminder block in `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/config/AGENTS.md` for the selected clients. Text outside the markers is preserved. `--no-instructions` skips it; `--local` and `--skills-dir` print the block instead.
 - When `--target` is omitted, `agents install` auto-detects installed clients in `$HOME` (`~/.claude`, `~/.codex` or `~/.agents`, `~/.gemini/config` / `~/.gemini/antigravity` / `~/.gemini/antigravity-cli`).
 - Bundled installs are tracked in `.ctxbin-bundled.json` (separate from `.ctxbin-sync.json`), so `ctxbin sync --prune` never deletes them.
+
+## Local Web Viewer (`viewer`)
+`npx ctxbin viewer [--port <port>] [--no-open] [--project <name>] [--readonly]` launches a local HTTP dashboard on `127.0.0.1` for human users to browse and manage `branch` and `ctx` entries and inspect `skill` and `agent` entries.
+It is an interactive long-running server; agents should not run `viewer` during non-interactive automation unless explicitly asked by the user.
 
 ## Storage Model (ctx)
 Context is stored in Upstash Redis hash `ctx` under field `{project}/{branch}`.

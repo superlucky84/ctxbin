@@ -32,7 +32,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup && node scripts/copy-skills.js",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsup && node scripts/copy-skills.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.viewer.json --noEmit",
     "prepack": "npm run build",
     "test": "pnpm build && node --test \"tests/**/*.test.js\"",
     "clean": "pnpm clean:dist && pnpm clean:module",
@@ -50,6 +51,7 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/tar": "^6.1.13",
+    "lithent": "^1.31.2",
     "tsup": "^8.0.0",
     "typescript": "^5.4.0"
   }

@@ -58,3 +58,18 @@ export type {
   AgentsInstallOptions,
   AgentsInstallAction,
 } from "./agents-install";
+export { startViewerServer, DEFAULT_VIEWER_PORT } from "./viewer/server";
+export type { ViewerServerOptions, ViewerServerHandle } from "./viewer/server";
+export { extractStoreHost, MAX_VIEWER_BODY_BYTES } from "./viewer/api";
+export { parseMarkdown, parseInline, isSafeHttpUrl } from "./viewer/markdown-parser";
+export type { BlockNode, InlineNode } from "./viewer/markdown-parser";
+export type {
+  ViewerInfo,
+  ViewerBranchRecord,
+  ViewerBranchItem,
+  ViewerBranchesResponse,
+  ViewerCtxListResponse,
+  ViewerTextItemResponse,
+  ViewerKeysResponse,
+  ViewerSkillItemResponse,
+} from "./viewer/shared";
