@@ -183,10 +183,10 @@ Files:
 
 ## Handoff
 
-- Done: Phases 1–8 complete on branch `feat/viewer` (including consolidated `doc-driven-reviewer-v1` review and all Critical/Medium/Low fixes).
-- Next: Run manual browser checks (`docs/viewer/MANUAL_TEST_CHECKLIST.md`), then commit and push `feat/viewer`.
+- Done: Phases 1–8 merged into `main` and released in `ctxbin@1.10.0`.
+- Next: Run optional manual browser checks (`docs/viewer/MANUAL_TEST_CHECKLIST.md`) against a live Upstash store.
 - Blockers: none.
-- Base commit: `b648927789bf3cd8a06ff4b72ec32086fc415292` (`ctxbin@1.9.0`), working on branch `feat/viewer`.
+- Base commit: `b648927789bf3cd8a06ff4b72ec32086fc415292` (`ctxbin@1.9.0`).
 
 ## Validation record — 2026-12-30
 
