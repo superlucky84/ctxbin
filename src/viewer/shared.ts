@@ -27,7 +27,15 @@ export interface ViewerInfo {
   version: string;
   storeHost: string;
   defaultProject: string | null;
+  gitCheckProject: string | null;
   readonly: boolean;
+}
+
+export interface ViewerGitStatusResponse {
+  project: string;
+  remote: string;
+  remoteBranches: string[];
+  checkedAt: string;
 }
 
 export interface ViewerErrorBody {

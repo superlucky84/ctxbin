@@ -55,6 +55,17 @@ Base commit: `b648927789bf3cd8a06ff4b72ec32086fc415292` (`ctxbin@1.9.0`).
   - Viewer-specific flags (`--port`, `--no-open`, `--readonly`) must be rejected by non-viewer commands with `INVALID_INPUT`, and foreign flags must be rejected by `viewer`.
 - **RQ-10 (Documentation & discoverability)**:
   - Document `ctxbin viewer` usage and options in `README.md` and `skills/ctxbin/SKILL.md` (bundled help), noting that `viewer` is an interactive local UI for human users rather than an agent automation command.
+- **RQ-11 (Bidirectional `Contexts` ↔ `Branches` linking)**:
+  - In the `Contexts` tab, display each context key's corresponding `branch` link status (`active`, `done`, or unlinked) by joining with already-loaded `branch` items (zero extra Redis reads).
+  - Support filtering contexts by branch link status (`All`, `Active`, `Done`, `Unlinked`) so users can easily spot stale contexts belonging to `done` branches or contexts without a branch record.
+  - Allow jumping from a linked context directly to that branch in the `Branches` tab (`Open branch →`), and allow creating a `branch` record directly from an unlinked `<project>/<branch>` context (when not in `--readonly`).
+  - Works identically for non-git keys (e.g., plain memo keys without a `/` or without a branch record simply appear unlinked).
+- **RQ-12 (One-click agent resume prompt copy)**:
+  - Provide a `Copy resume` button in both `Contexts` and `Branches` detail views that copies a concise, ready-to-paste agent instruction (e.g., `Run \`npx ctxbin ctx load <key>\` and continue from # next.`) without requiring Git commands so it works for both git and non-git keys.
+- **RQ-13 (Opt-in git remote status check for current repository only)**:
+  - When `ctxbin viewer` is started inside a git repository, expose a manual `Check git` button in the `Branches` tab (never executed automatically on page load, and hidden completely when started outside a git repository).
+  - Use pure `git ls-remote --heads origin` with `GIT_TERMINAL_PROMPT=0` and a bounded timeout so it works identically across GitHub, GitLab, and self-hosted Git remotes without provider APIs or interactive credential hangs.
+  - Compare remote heads **only** against branches belonging to the current local repository's project (`gitCheckProject`), flagging missing remote branches with a non-destructive `gone?` badge; never flag branches from other projects and never auto-delete anything.
 
 ## Constraints & Assumptions
 

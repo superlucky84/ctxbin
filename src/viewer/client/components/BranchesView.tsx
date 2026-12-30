@@ -1,7 +1,12 @@
-import { mount } from "lithent";
-import type { ViewerBranchItem, ViewerBranchStatus } from "../../shared";
-import { deleteBranchApi, markBranchDoneApi, saveBranchApi } from "../api";
-import { formatDateTime, formatShortDate } from "../format";
+import { mount, mountCallback, updateCallback } from "lithent";
+import type {
+  ViewerBranchItem,
+  ViewerBranchStatus,
+  ViewerGitStatusResponse,
+} from "../../shared";
+import { buildResumePrompt } from "../../resume";
+import { deleteBranchApi, fetchGitStatus, markBranchDoneApi, saveBranchApi } from "../api";
+import { copyText, formatDateTime, formatShortDate } from "../format";
 import { ConfirmModal } from "./ConfirmModal";
 
 export interface BranchesViewProps {
@@ -9,22 +14,30 @@ export interface BranchesViewProps {
   projects: string[];
   warnings: string[];
   defaultProject: string | null;
+  gitCheckProject: string | null;
+  gitStatus: ViewerGitStatusResponse | null;
+  targetRequest: { key: string; seq: number } | null;
   readonly: boolean;
   loading: boolean;
   onRefresh: () => Promise<void>;
+  onGitStatus: (status: ViewerGitStatusResponse) => void;
+  onClearTargetRequest: () => void;
   onOpenCtx: (key: string) => void;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
 }
 
 export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
-  let projectFilter = initialProps.defaultProject ?? "";
-  let initializedProject = initialProps.defaultProject !== null;
+  let latestProps = initialProps;
+  let projectFilter = initialProps.targetRequest ? "" : initialProps.defaultProject ?? "";
+  let initializedProject = Boolean(initialProps.targetRequest || initialProps.defaultProject);
   let statusFilter: "all" | ViewerBranchStatus = "all";
   let search = "";
-  let selectedKey: string | null = null;
+  let selectedKey: string | null = initialProps.targetRequest?.key ?? null;
+  let lastHandledTargetSeq = 0;
   let mode: "view" | "edit" | "create" = "view";
   let busy = false;
+  let checkingGit = false;
   let confirmDeleteKey: string | null = null;
 
   // Form fields
@@ -32,6 +45,34 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
   let formDesc = "";
   let formStatus: ViewerBranchStatus = "active";
   let formBy = "";
+
+  const applyTargetRequest = () => {
+    const req = latestProps.targetRequest;
+    if (req && req.seq !== lastHandledTargetSeq) {
+      lastHandledTargetSeq = req.seq;
+      projectFilter = "";
+      statusFilter = "all";
+      search = "";
+      initializedProject = true;
+      selectedKey = req.key;
+      mode = "view";
+      latestProps.onClearTargetRequest();
+      renew();
+    }
+  };
+
+  mountCallback(() => {
+    applyTargetRequest();
+  });
+
+  updateCallback(
+    () => {
+      return () => {
+        applyTargetRequest();
+      };
+    },
+    () => [latestProps.targetRequest?.seq ?? 0]
+  );
 
   const startCreate = (projects: string[], defaultProj: string | null) => {
     const prefix = projectFilter || defaultProj || projects[0] || "";
@@ -53,10 +94,18 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
   };
 
   return (props) => {
-    if (!initializedProject && props.defaultProject) {
+    latestProps = props;
+    if (!initializedProject && !props.targetRequest && props.defaultProject) {
       projectFilter = props.defaultProject;
       initializedProject = true;
     }
+
+    const remoteBranchSet = props.gitStatus ? new Set(props.gitStatus.remoteBranches) : null;
+    const gitStateFor = (item: ViewerBranchItem): "on-origin" | "gone" | null => {
+      if (!props.gitStatus || !remoteBranchSet) return null;
+      if (item.project !== props.gitStatus.project) return null;
+      return remoteBranchSet.has(item.branch) ? "on-origin" : "gone";
+    };
 
     const q = search.trim().toLowerCase();
     const filtered = props.items.filter((item) => {
@@ -83,6 +132,24 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
     const deleteTarget = confirmDeleteKey
       ? props.items.find((item) => item.key === confirmDeleteKey) ?? null
       : null;
+
+    const handleCheckGit = async () => {
+      if (checkingGit || !props.gitCheckProject) return;
+      checkingGit = true;
+      renew();
+      try {
+        const res = await fetchGitStatus();
+        props.onGitStatus(res);
+        props.onNotify(
+          `Checked ${res.remote} for ${res.project} (${res.remoteBranches.length} remote branches)`
+        );
+      } catch (err) {
+        props.onError(err instanceof Error ? err.message : String(err));
+      } finally {
+        checkingGit = false;
+        renew();
+      }
+    };
 
     const handleSubmit = async (e: Event) => {
       e.preventDefault();
@@ -166,43 +233,56 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
           <div class="group-heading">
             {label} ({groupItems.length})
           </div>
-          {groupItems.map((item) => (
-            <div
-              key={item.key}
-              class={`list-item-card ${
-                mode !== "create" && selectedItem?.key === item.key ? "is-selected" : ""
-              }`}
-            >
-              <button
-                type="button"
-                class="list-item-main"
-                onClick={() => {
-                  selectedKey = item.key;
-                  mode = "view";
-                  renew();
-                }}
+          {groupItems.map((item) => {
+            const gitState = gitStateFor(item);
+            return (
+              <div
+                key={item.key}
+                class={`list-item-card ${
+                  mode !== "create" && selectedItem?.key === item.key ? "is-selected" : ""
+                }`}
               >
-                <div class="item-key">{item.key}</div>
-                <div class="item-desc">{item.record.desc}</div>
-              </button>
-              <div class="item-meta-row">
-                <span>
-                  {formatShortDate(item.record.updatedAt)}
-                  {item.record.by ? ` · ${item.record.by}` : ""}
-                </span>
-                {item.hasCtx ? (
-                  <button
-                    type="button"
-                    class="pill pill-ctx"
-                    title="Open linked context"
-                    onClick={() => props.onOpenCtx(item.key)}
-                  >
-                    ctx
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  class="list-item-main"
+                  onClick={() => {
+                    selectedKey = item.key;
+                    mode = "view";
+                    renew();
+                  }}
+                >
+                  <div class="item-key">{item.key}</div>
+                  <div class="item-desc">{item.record.desc}</div>
+                </button>
+                <div class="item-meta-row">
+                  <span>
+                    {formatShortDate(item.record.updatedAt)}
+                    {item.record.by ? ` · ${item.record.by}` : ""}
+                  </span>
+                  <div class="pill-row">
+                    {gitState === "gone" ? (
+                      <span
+                        class="pill pill-warn"
+                        title="Not found on origin — may be merged or deleted"
+                      >
+                        gone?
+                      </span>
+                    ) : null}
+                    {item.hasCtx ? (
+                      <button
+                        type="button"
+                        class="pill pill-ctx"
+                        title="Open linked context"
+                        onClick={() => props.onOpenCtx(item.key)}
+                      >
+                        ctx
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       );
     };
@@ -213,6 +293,8 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
         ...(projectFilter ? [projectFilter] : []),
       ])
     ).sort();
+
+    const selectedGitState = selectedItem ? gitStateFor(selectedItem) : null;
 
     return (
       <div class="workspace">
@@ -257,20 +339,33 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
                 renew();
               }}
             />
-            <div class="segmented">
-              {(["all", "active", "done"] as const).map((st) => (
+            <div class="control-row">
+              <div class="segmented flex-1">
+                {(["all", "active", "done"] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    class={statusFilter === st ? "is-active" : ""}
+                    onClick={() => {
+                      statusFilter = st;
+                      renew();
+                    }}
+                  >
+                    {st === "all" ? "All" : st === "active" ? "Active" : "Done"}
+                  </button>
+                ))}
+              </div>
+              {props.gitCheckProject ? (
                 <button
-                  key={st}
                   type="button"
-                  class={statusFilter === st ? "is-active" : ""}
-                  onClick={() => {
-                    statusFilter = st;
-                    renew();
-                  }}
+                  class="btn btn-sm"
+                  disabled={checkingGit}
+                  title={`Compare ${props.gitCheckProject} branches against git origin`}
+                  onClick={() => void handleCheckGit()}
                 >
-                  {st === "all" ? "All" : st === "active" ? "Active" : "Done"}
+                  {checkingGit ? "Checking..." : "Check git"}
                 </button>
-              ))}
+              ) : null}
             </div>
           </div>
 
@@ -412,6 +507,16 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
                       {selectedItem.record.status}
                     </span>
                     <span class="pill pill-mono">{selectedItem.project}</span>
+                    {selectedGitState === "gone" ? (
+                      <span
+                        class="pill pill-warn"
+                        title="Not found on origin — may be merged or deleted"
+                      >
+                        gone? (not on origin)
+                      </span>
+                    ) : selectedGitState === "on-origin" ? (
+                      <span class="pill">on origin</span>
+                    ) : null}
                     {selectedItem.hasCtx ? (
                       <button
                         type="button"
@@ -425,37 +530,55 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
                   <h2 class="detail-title">{selectedItem.key}</h2>
                 </div>
 
-                {!props.readonly ? (
-                  <div class="detail-actions">
-                    <button
-                      type="button"
-                      class="btn btn-primary btn-sm"
-                      disabled={busy}
-                      onClick={() => handleToggleStatus(selectedItem)}
-                    >
-                      {selectedItem.record.status === "active" ? "Mark Done" : "Reopen Active"}
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      disabled={busy}
-                      onClick={() => startEdit(selectedItem)}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-sm"
-                      disabled={busy}
-                      onClick={() => {
-                        confirmDeleteKey = selectedItem.key;
-                        renew();
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                ) : null}
+                <div class="detail-actions">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    onClick={async () => {
+                      const prompt = buildResumePrompt({
+                        key: selectedItem.key,
+                        hasCtx: selectedItem.hasCtx,
+                        branch: selectedItem.branch,
+                        desc: selectedItem.record.desc,
+                      });
+                      const ok = await copyText(prompt);
+                      props.onNotify(ok ? "Copied resume prompt" : "Copy failed");
+                    }}
+                  >
+                    Copy resume
+                  </button>
+                  {!props.readonly ? (
+                    <>
+                      <button
+                        type="button"
+                        class="btn btn-primary btn-sm"
+                        disabled={busy}
+                        onClick={() => handleToggleStatus(selectedItem)}
+                      >
+                        {selectedItem.record.status === "active" ? "Mark Done" : "Reopen Active"}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        disabled={busy}
+                        onClick={() => startEdit(selectedItem)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-danger btn-sm"
+                        disabled={busy}
+                        onClick={() => {
+                          confirmDeleteKey = selectedItem.key;
+                          renew();
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  ) : null}
+                </div>
               </div>
 
               <div class="kv-grid">

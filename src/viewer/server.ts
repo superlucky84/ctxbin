@@ -37,6 +37,9 @@ export interface ViewerServerOptions {
   version: string;
   port?: number;
   defaultProject?: string | null;
+  gitRepoRoot?: string | null;
+  gitProject?: string | null;
+  checkGitRemoteBranches?: () => Promise<string[]>;
   readonly?: boolean;
   assetsDir?: string;
 }
@@ -123,6 +126,9 @@ export async function startViewerServer(opts: ViewerServerOptions): Promise<View
     version: opts.version,
     storeHost,
     defaultProject: opts.defaultProject ?? null,
+    gitRepoRoot: opts.gitRepoRoot ?? null,
+    gitProject: opts.gitProject ?? null,
+    checkGitRemoteBranches: opts.checkGitRemoteBranches,
     readonly: Boolean(opts.readonly),
   };
 

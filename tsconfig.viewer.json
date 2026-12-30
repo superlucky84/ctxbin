@@ -12,5 +12,5 @@
     "jsx": "react-jsx",
     "jsxImportSource": "lithent"
   },
-  "include": ["src/viewer/client", "src/viewer/shared.ts", "src/viewer/markdown-parser.ts"]
+  "include": ["src/viewer/client", "src/viewer/shared.ts", "src/viewer/markdown-parser.ts", "src/viewer/resume.ts"]
 }

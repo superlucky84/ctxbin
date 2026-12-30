@@ -41,12 +41,12 @@ const page = (ko: boolean) => (
         <tr>
           <td><strong>Branches</strong> (<code>branch</code>)</td>
           <td>{ko ? '조회 + 관리' : 'Read & Manage'}</td>
-          <td>{ko ? '프로젝트·상태(active/done)·검색 필터, [ctx] 배지 클릭 시 연결된 컨텍스트로 바로 이동, 브랜치 생성·설명 수정·Mark Done/Reopen, 명시적 확인 모달을 통한 삭제(연결된 ctx 함께 삭제는 기본 해제).' : 'Project, status (active/done), and search filters; click [ctx] to jump directly to the linked context; create, edit description, Mark Done / Reopen, and delete with confirmation (withCtx unchecked by default).'}</td>
+          <td>{ko ? '프로젝트·상태(active/done)·검색 필터, [ctx] 배지 클릭 시 연결된 컨텍스트로 이동, Copy resume 프롬프트 복사, 현재 Git 저장소 한정 수동 Check git(원격 origin에 없는 브랜치에 gone? 배지 표시), 브랜치 생성·설명 수정·Mark Done/Reopen, 삭제 확인 모달(withCtx 기본 해제).' : 'Project, status (active/done), and search filters; click [ctx] to jump to the linked context; Copy resume prompt; opt-in Check git for the current local git repo (flags branches missing from origin with gone?); create, edit description, Mark Done / Reopen, and delete with confirmation (withCtx unchecked by default).'}</td>
         </tr>
         <tr>
           <td><strong>Contexts</strong> (<code>ctx</code>)</td>
           <td>{ko ? '조회 + 관리' : 'Read & Manage'}</td>
-          <td>{ko ? 'HKEYS ctx로 키 목록만 먼저 조회하고 선택 시 HGET으로 지연 로딩, ctxbin-meta@1 메타데이터(savedAt, by) 분리 표시, XSS-safe 마크다운 Preview/Raw 토글, 복사, 생성·편집·삭제.' : 'Lists keys lazily via HKEYS ctx and fetches bodies on selection via HGET; separates ctxbin-meta@1 metadata (savedAt, by), XSS-safe Markdown Preview / Raw toggle, copy, create, edit, and delete.'}</td>
+          <td>{ko ? 'HKEYS ctx 지연 목록 + 선택 시 HGET, 대응 branch 상태 배지(active/done/unlinked) 및 필터, Open branch → 이동, 미연결 키에서 + Track branch 바로 등록, Copy resume 프롬프트 복사, ctxbin-meta@1 메타데이터 분리, XSS-safe 마크다운 Preview/Raw 토글, 생성·편집·삭제.' : 'Lazy HKEYS ctx list + on-demand HGET; bidirectional branch status badges (active/done/unlinked) and filter; Open branch → navigation; inline + Track branch for unlinked keys; Copy resume prompt; separated ctxbin-meta@1 metadata; XSS-safe Markdown Preview / Raw toggle; create, edit, and delete.'}</td>
         </tr>
         <tr>
           <td><strong>Skills</strong> (<code>skill</code>)</td>

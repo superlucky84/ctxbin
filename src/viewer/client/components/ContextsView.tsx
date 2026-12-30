@@ -1,13 +1,17 @@
 import { mount, mountCallback, updateCallback } from "lithent";
-import type { ViewerTextItemResponse } from "../../shared";
-import { deleteCtxItem, fetchCtxItem, saveCtxItem } from "../api";
-import { extractProject } from "../format";
+import type { ViewerBranchItem, ViewerTextItemResponse } from "../../shared";
+import { buildResumePrompt } from "../../resume";
+import { deleteCtxItem, fetchCtxItem, saveBranchApi, saveCtxItem } from "../api";
+import { copyText, extractProject } from "../format";
 import { ConfirmModal } from "./ConfirmModal";
 import { MarkdownPane } from "./MarkdownPane";
+
+type LinkFilter = "all" | "active" | "done" | "unlinked";
 
 export interface ContextsViewProps {
   keys: string[];
   projects: string[];
+  branches: ViewerBranchItem[];
   defaultProject: string | null;
   targetRequest: { key: string; seq: number } | null;
   readonly: boolean;
@@ -15,6 +19,7 @@ export interface ContextsViewProps {
   refreshVersion: number;
   onRefresh: () => Promise<void>;
   onClearTargetKey: () => void;
+  onOpenBranch: (key: string) => void;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
 }
@@ -23,6 +28,7 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
   let latestProps = initialProps;
   let projectFilter = initialProps.targetRequest ? "" : initialProps.defaultProject ?? "";
   let initializedProject = Boolean(initialProps.targetRequest || initialProps.defaultProject);
+  let linkFilter: LinkFilter = "all";
   let search = "";
   let selectedKey: string | null = null;
   let loadedItem: ViewerTextItemResponse | null = null;
@@ -38,9 +44,16 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
   let busy = false;
   let confirmDelete = false;
 
+  // Inline "+ Track branch" mini-form state
+  let trackingBranch = false;
+  let trackDesc = "";
+  let trackBy = "viewer";
+
   const loadKey = async (key: string, silent = false) => {
     selectedKey = key;
     mode = "view";
+    trackingBranch = false;
+    confirmDelete = false;
     if (!silent) {
       loadingItem = true;
       loadedItem = null;
@@ -68,6 +81,7 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
       lastHandledTargetSeq = props.targetRequest.seq;
       const target = props.targetRequest.key;
       projectFilter = "";
+      linkFilter = "all";
       search = "";
       initializedProject = true;
       props.onClearTargetKey();
@@ -82,6 +96,8 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
           selectedKey = null;
           loadedItem = null;
           loadingItem = false;
+          trackingBranch = false;
+          confirmDelete = false;
           renew();
         } else {
           void loadKey(selectedKey, true);
@@ -113,9 +129,18 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
       initializedProject = true;
     }
 
+    const branchByKey = new Map<string, ViewerBranchItem>();
+    for (const item of props.branches) {
+      branchByKey.set(item.key, item);
+    }
+
     const q = search.trim().toLowerCase();
     const filteredKeys = props.keys.filter((key) => {
       if (projectFilter && extractProject(key) !== projectFilter) return false;
+      const linked = branchByKey.get(key);
+      if (linkFilter === "active" && linked?.record.status !== "active") return false;
+      if (linkFilter === "done" && linked?.record.status !== "done") return false;
+      if (linkFilter === "unlinked" && linked !== undefined) return false;
       if (q && !key.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -126,6 +151,11 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
         ...(projectFilter ? [projectFilter] : []),
       ])
     ).sort();
+
+    const linkedBranch = loadedItem ? branchByKey.get(loadedItem.key) ?? null : null;
+    const canTrackAsBranch = Boolean(
+      loadedItem && !linkedBranch && !props.readonly && extractProject(loadedItem.key)
+    );
 
     const handleSave = async (e: Event) => {
       e.preventDefault();
@@ -151,6 +181,31 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
       }
     };
 
+    const handleTrackBranch = async (e: Event) => {
+      e.preventDefault();
+      if (!loadedItem || busy) return;
+      const targetKey = loadedItem.key;
+      busy = true;
+      renew();
+      try {
+        await saveBranchApi({
+          key: targetKey,
+          desc: trackDesc,
+          status: "active",
+          by: trackBy.trim() || undefined,
+        });
+        trackingBranch = false;
+        trackDesc = "";
+        await props.onRefresh();
+        props.onNotify(`Tracked branch ${targetKey}`);
+      } catch (err) {
+        props.onError(err instanceof Error ? err.message : String(err));
+      } finally {
+        busy = false;
+        renew();
+      }
+    };
+
     const handleDelete = async () => {
       if (!selectedKey || busy) return;
       const target = selectedKey;
@@ -161,6 +216,7 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
         confirmDelete = false;
         selectedKey = null;
         loadedItem = null;
+        trackingBranch = false;
         mode = "view";
         await props.onRefresh();
         props.onNotify(`Deleted ctx:${target}`);
@@ -204,6 +260,7 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
                     formKey = prefix ? `${prefix}/` : "";
                     formBody = "";
                     formBy = "viewer";
+                    trackingBranch = false;
                     mode = "create";
                     renew();
                   }}
@@ -222,6 +279,27 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
                 renew();
               }}
             />
+            <div class="segmented">
+              {(["all", "active", "done", "unlinked"] as const).map((lf) => (
+                <button
+                  key={lf}
+                  type="button"
+                  class={linkFilter === lf ? "is-active" : ""}
+                  onClick={() => {
+                    linkFilter = lf;
+                    renew();
+                  }}
+                >
+                  {lf === "all"
+                    ? "All"
+                    : lf === "active"
+                    ? "Active"
+                    : lf === "done"
+                    ? "Done"
+                    : "Unlinked"}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div class="list-scroll">
@@ -230,34 +308,50 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
             ) : filteredKeys.length === 0 ? (
               <div class="empty-state">
                 No matching context keys.
-                {projectFilter ? (
+                {projectFilter || linkFilter !== "all" ? (
                   <div class="mt-8">
                     <button
                       type="button"
                       class="btn btn-sm"
                       onClick={() => {
                         projectFilter = "";
+                        linkFilter = "all";
                         renew();
                       }}
                     >
-                      Show all projects
+                      Reset filters
                     </button>
                   </div>
                 ) : null}
               </div>
             ) : (
-              filteredKeys.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  class={`list-item ${
-                    mode !== "create" && selectedKey === key ? "is-selected" : ""
-                  }`}
-                  onClick={() => void loadKey(key)}
-                >
-                  <div class="item-key">{key}</div>
-                </button>
-              ))
+              filteredKeys.map((key) => {
+                const linked = branchByKey.get(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    class={`list-item ${
+                      mode !== "create" && selectedKey === key ? "is-selected" : ""
+                    }`}
+                    onClick={() => void loadKey(key)}
+                  >
+                    <div class="item-key">{key}</div>
+                    {linked ? (
+                      <div class="item-meta-row">
+                        <span class="item-desc">{linked.record.desc}</span>
+                        <span
+                          class={`pill ${
+                            linked.record.status === "active" ? "pill-active" : "pill-done"
+                          }`}
+                        >
+                          {linked.record.status}
+                        </span>
+                      </div>
+                    ) : null}
+                  </button>
+                );
+              })
             )}
           </div>
         </aside>
@@ -338,36 +432,145 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
           ) : loadedItem ? (
             <div class="detail-card">
               <div class="detail-header">
-                <h2 class="detail-title">{loadedItem.key}</h2>
-                {!props.readonly ? (
-                  <div class="detail-actions">
+                <div>
+                  <div class="meta-strip mb-8">
+                    {linkedBranch ? (
+                      <>
+                        <span
+                          class={`pill ${
+                            linkedBranch.record.status === "active" ? "pill-active" : "pill-done"
+                          }`}
+                        >
+                          branch: {linkedBranch.record.status}
+                        </span>
+                        <button
+                          type="button"
+                          class="pill pill-ctx"
+                          onClick={() => props.onOpenBranch(loadedItem!.key)}
+                        >
+                          Open branch →
+                        </button>
+                      </>
+                    ) : (
+                      <span class="pill">no branch record</span>
+                    )}
+                  </div>
+                  <h2 class="detail-title">{loadedItem.key}</h2>
+                </div>
+
+                <div class="detail-actions">
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    onClick={async () => {
+                      const prompt = buildResumePrompt({
+                        key: loadedItem!.key,
+                        hasCtx: true,
+                      });
+                      const ok = await copyText(prompt);
+                      props.onNotify(ok ? "Copied resume prompt" : "Copy failed");
+                    }}
+                  >
+                    Copy resume
+                  </button>
+                  {canTrackAsBranch && !trackingBranch ? (
                     <button
                       type="button"
                       class="btn btn-sm"
                       onClick={() => {
-                        if (!loadedItem) return;
-                        formKey = loadedItem.key;
-                        formBody = loadedItem.body;
-                        formBy = loadedItem.meta?.by ?? "viewer";
-                        mode = "edit";
+                        trackDesc = "";
+                        trackBy = loadedItem?.meta?.by ?? "viewer";
+                        trackingBranch = true;
                         renew();
                       }}
                     >
-                      Edit
+                      + Track branch
+                    </button>
+                  ) : null}
+                  {!props.readonly ? (
+                    <>
+                      <button
+                        type="button"
+                        class="btn btn-sm"
+                        onClick={() => {
+                          if (!loadedItem) return;
+                          formKey = loadedItem.key;
+                          formBody = loadedItem.body;
+                          formBy = loadedItem.meta?.by ?? "viewer";
+                          trackingBranch = false;
+                          mode = "edit";
+                          renew();
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-danger btn-sm"
+                        onClick={() => {
+                          confirmDelete = true;
+                          renew();
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+
+              {trackingBranch && canTrackAsBranch ? (
+                <form class="inline-panel form-grid" onSubmit={handleTrackBranch}>
+                  <div class="control-row">
+                    <div class="field flex-2">
+                      <label>Branch summary for {loadedItem.key}</label>
+                      <input
+                        type="text"
+                        class="input"
+                        required
+                        maxLength={500}
+                        disabled={busy}
+                        placeholder="One-line summary of this branch"
+                        value={trackDesc}
+                        onInput={(e: Event) => {
+                          trackDesc = (e.target as HTMLInputElement).value;
+                          renew();
+                        }}
+                      />
+                    </div>
+                    <div class="field flex-1">
+                      <label>By (optional)</label>
+                      <input
+                        type="text"
+                        class="input"
+                        disabled={busy}
+                        placeholder="viewer"
+                        value={trackBy}
+                        onInput={(e: Event) => {
+                          trackBy = (e.target as HTMLInputElement).value;
+                          renew();
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div class="detail-actions">
+                    <button type="submit" class="btn btn-primary btn-sm" disabled={busy}>
+                      {busy ? "Tracking..." : "Save branch"}
                     </button>
                     <button
                       type="button"
-                      class="btn btn-danger btn-sm"
+                      class="btn btn-sm"
+                      disabled={busy}
                       onClick={() => {
-                        confirmDelete = true;
+                        trackingBranch = false;
                         renew();
                       }}
                     >
-                      Delete
+                      Cancel
                     </button>
                   </div>
-                ) : null}
-              </div>
+                </form>
+              ) : null}
 
               <MarkdownPane
                 body={loadedItem.body}

@@ -1,5 +1,5 @@
 import { mount, mountCallback } from "lithent";
-import type { ViewerBranchItem, ViewerInfo } from "../../shared";
+import type { ViewerBranchItem, ViewerGitStatusResponse, ViewerInfo } from "../../shared";
 import {
   fetchAgentList,
   fetchBranches,
@@ -42,12 +42,16 @@ export const App = mount((renew) => {
     version: "",
     storeHost: "",
     defaultProject: null,
+    gitCheckProject: null,
     readonly: false,
   };
 
   let branches: ViewerBranchItem[] = [];
   let branchProjects: string[] = [];
   let branchWarnings: string[] = [];
+  let gitStatus: ViewerGitStatusResponse | null = null;
+  let targetBranchSeq = 0;
+  let targetBranchRequest: { key: string; seq: number } | null = null;
 
   let ctxKeys: string[] = [];
   let ctxProjects: string[] = [];
@@ -117,6 +121,13 @@ export const App = mount((renew) => {
     targetCtxSeq += 1;
     targetCtxRequest = { key, seq: targetCtxSeq };
     activeTab = "ctx";
+    renew();
+  };
+
+  const openBranch = (key: string) => {
+    targetBranchSeq += 1;
+    targetBranchRequest = { key, seq: targetBranchSeq };
+    activeTab = "branches";
     renew();
   };
 
@@ -231,9 +242,19 @@ export const App = mount((renew) => {
           projects={branchProjects}
           warnings={branchWarnings}
           defaultProject={info.defaultProject}
+          gitCheckProject={info.gitCheckProject}
+          gitStatus={gitStatus}
+          targetRequest={targetBranchRequest}
           readonly={info.readonly}
           loading={loading}
           onRefresh={refreshAll}
+          onGitStatus={(res) => {
+            gitStatus = res;
+            renew();
+          }}
+          onClearTargetRequest={() => {
+            targetBranchRequest = null;
+          }}
           onOpenCtx={openCtx}
           onNotify={notify}
           onError={reportError}
@@ -242,6 +263,7 @@ export const App = mount((renew) => {
         <ContextsView
           keys={ctxKeys}
           projects={ctxProjects}
+          branches={branches}
           defaultProject={info.defaultProject}
           targetRequest={targetCtxRequest}
           readonly={info.readonly}
@@ -251,6 +273,7 @@ export const App = mount((renew) => {
           onClearTargetKey={() => {
             targetCtxRequest = null;
           }}
+          onOpenBranch={openBranch}
           onNotify={notify}
           onError={reportError}
         />

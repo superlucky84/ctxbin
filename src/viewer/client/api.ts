@@ -6,6 +6,7 @@ import type {
   ViewerCtxListResponse,
   ViewerDeleteResponse,
   ViewerErrorBody,
+  ViewerGitStatusResponse,
   ViewerInfo,
   ViewerKeysResponse,
   ViewerSkillItemResponse,
@@ -61,6 +62,10 @@ async function requestJson<T>(method: string, path: string, body?: unknown): Pro
 
 export function fetchInfo(): Promise<ViewerInfo> {
   return requestJson<ViewerInfo>("GET", "/api/info");
+}
+
+export function fetchGitStatus(): Promise<ViewerGitStatusResponse> {
+  return requestJson<ViewerGitStatusResponse>("GET", "/api/branches/git-status");
 }
 
 export function fetchBranches(opts?: {

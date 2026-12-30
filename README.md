@@ -141,7 +141,7 @@ npx ctxbin viewer --readonly
 Security notes:
 - Binds strictly to `127.0.0.1` and keeps Upstash credentials server-side (never exposed to the browser).
 - Validates `Host`, `Origin`, and a per-session `X-Ctxbin-Token` header on all `/api/*` requests.
-- `Branches` (`active`/`done`, edit, delete with opt-in `withCtx`) and `Contexts` (create/edit/delete) support management actions; `Skills` and `Agents` are read-only.
+- `Branches` (`active`/`done`, edit, delete with opt-in `withCtx`, opt-in `Check git` against current repo `origin`, `Copy resume`) and `Contexts` (bidirectional `branch` status badges/filters, `Open branch →`, `+ Track branch`, `Copy resume`, create/edit/delete) support management actions; `Skills` and `Agents` are read-only.
 
 ### Install bundled ctxbin skill globally (`agents install`)
 Install the bundled core `ctxbin` skill (`ctxbin help`) into Claude Code, Codex, and Antigravity without Upstash credentials:

@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 
 const {
   createSkillpackFromDir,
@@ -68,8 +68,9 @@ async function createMockUpstash(initial = {}) {
   };
 }
 
-function spawnViewer(args, env) {
+function spawnViewer(args, env, cwd) {
   const proc = spawn("node", [CLI_PATH, "viewer", ...args], {
+    cwd,
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -279,5 +280,100 @@ test("viewer CLI --readonly prints read-only indicator, blocks writes, and exits
   } finally {
     viewer.proc.kill("SIGKILL");
     await mock.close();
+  }
+});
+
+test("viewer CLI git-status checks real bare origin inside git repo and disables cleanly outside git", async () => {
+  const mock = await createMockUpstash();
+  const rootTmp = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-viewer-git-e2e-"));
+  const bareOrigin = path.join(rootTmp, "origin.git");
+  const workRepo = path.join(rootTmp, "demo-repo");
+  const nonGitDir = path.join(rootTmp, "plain-folder");
+  await fs.mkdir(workRepo, { recursive: true });
+  await fs.mkdir(nonGitDir, { recursive: true });
+
+  const gitExec = (cwd, ...gitArgs) =>
+    execFileSync("git", gitArgs, {
+      cwd,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.com",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.com",
+      },
+    });
+
+  gitExec(rootTmp, "init", "--bare", bareOrigin);
+  gitExec(workRepo, "init", "-b", "main");
+  gitExec(workRepo, "remote", "add", "origin", bareOrigin);
+  await fs.writeFile(path.join(workRepo, "README.md"), "hi\n", "utf8");
+  gitExec(workRepo, "add", "README.md");
+  gitExec(workRepo, "commit", "-m", "init");
+  gitExec(workRepo, "push", "-u", "origin", "main");
+  gitExec(workRepo, "checkout", "-b", "feat/live");
+  gitExec(workRepo, "push", "-u", "origin", "feat/live");
+
+  const inGitViewer = spawnViewer(
+    ["--port", "0", "--no-open"],
+    { CTXBIN_STORE_URL: mock.url, CTXBIN_STORE_TOKEN: "tok" },
+    workRepo
+  );
+  const outGitViewer = spawnViewer(
+    ["--port", "0", "--no-open"],
+    { CTXBIN_STORE_URL: mock.url, CTXBIN_STORE_TOKEN: "tok" },
+    nonGitDir
+  );
+
+  try {
+    const inReady = await inGitViewer.readyPromise;
+    const inHtml = await (await fetch(`${inReady.url}/`)).text();
+    const inToken = inHtml.match(/<meta name="ctxbin-token" content="([a-f0-9]+)">/)[1];
+
+    const inInfo = await (
+      await fetch(`${inReady.url}/api/info`, { headers: { "X-Ctxbin-Token": inToken } })
+    ).json();
+    assert.equal(inInfo.gitCheckProject, "demo-repo");
+
+    const gitStatusRes = await fetch(`${inReady.url}/api/branches/git-status`, {
+      headers: { "X-Ctxbin-Token": inToken },
+    });
+    assert.equal(gitStatusRes.status, 200);
+    const gitStatus = await gitStatusRes.json();
+    assert.equal(gitStatus.project, "demo-repo");
+    assert.deepEqual(gitStatus.remoteBranches, ["feat/live", "main"]);
+
+    // Delete feat/live on bare origin and verify git-status reflects deletion
+    gitExec(workRepo, "checkout", "main");
+    gitExec(workRepo, "push", "origin", "--delete", "feat/live");
+    const afterDeleteRes = await fetch(`${inReady.url}/api/branches/git-status`, {
+      headers: { "X-Ctxbin-Token": inToken },
+    });
+    assert.equal(afterDeleteRes.status, 200);
+    assert.deepEqual((await afterDeleteRes.json()).remoteBranches, ["main"]);
+
+    const outReady = await outGitViewer.readyPromise;
+    const outHtml = await (await fetch(`${outReady.url}/`)).text();
+    const outToken = outHtml.match(/<meta name="ctxbin-token" content="([a-f0-9]+)">/)[1];
+    const outInfo = await (
+      await fetch(`${outReady.url}/api/info`, { headers: { "X-Ctxbin-Token": outToken } })
+    ).json();
+    assert.equal(outInfo.gitCheckProject, null);
+
+    const outGitStatus = await fetch(`${outReady.url}/api/branches/git-status`, {
+      headers: { "X-Ctxbin-Token": outToken },
+    });
+    assert.equal(outGitStatus.status, 400);
+
+    inGitViewer.proc.kill("SIGINT");
+    outGitViewer.proc.kill("SIGINT");
+    assert.equal((await inGitViewer.exitPromise).code, 0);
+    assert.equal((await outGitViewer.exitPromise).code, 0);
+  } finally {
+    inGitViewer.proc.kill("SIGKILL");
+    outGitViewer.proc.kill("SIGKILL");
+    await mock.close();
+    await fs.rm(rootTmp, { recursive: true, force: true });
   }
 });
