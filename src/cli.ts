@@ -85,6 +85,9 @@ async function main(): Promise<void> {
         local: { type: "boolean" },
         ext: { type: "string", multiple: true },
         "no-instructions": { type: "boolean" },
+        port: { type: "string" },
+        "no-open": { type: "boolean" },
+        readonly: { type: "boolean" },
       },
       allowPositionals: true,
     }));
@@ -104,6 +107,12 @@ async function main(): Promise<void> {
   const syncFlags = ["target", "dry-run", "prune", "force", "skills-dir", "agents-dir", "skill", "agent"];
   const branchOnlyFlags = ["desc", "status", "all", "project", "json", "with-ctx"];
   const agentsOnlyFlags = ["local", "ext", "no-instructions"];
+  const viewerOnlyFlags = ["port", "no-open", "readonly"];
+
+  if (resource === "viewer") {
+    await handleViewerCli(command, keyArg, extra, values);
+    return;
+  }
 
   if (resource === "agents") {
     await handleAgentsCli(command, keyArg, extra, values);
@@ -178,6 +187,10 @@ async function main(): Promise<void> {
   if (agentsOnlyFlags.some(flag => values[flag] !== undefined)) {
     const bad = agentsOnlyFlags.find(flag => values[flag] !== undefined)!;
     return fail("INVALID_INPUT", `--${bad} is only valid for agents install`);
+  }
+  if (viewerOnlyFlags.some(flag => values[flag] !== undefined)) {
+    const bad = viewerOnlyFlags.find(flag => values[flag] !== undefined)!;
+    return fail("INVALID_INPUT", `--${bad} is only valid for viewer`);
   }
 
   if (resource === "init") {
@@ -723,6 +736,87 @@ async function handleAgentsCli(
       `CTXBIN_NOTE: instruction files were not changed. Add this to CLAUDE.md (Claude Code) or AGENTS.md (Codex, Antigravity):\n\n${blocks.join("\n\n")}\n`
     );
   }
+}
+
+async function handleViewerCli(
+  command: string | undefined,
+  keyArg: string | undefined,
+  extra: string[],
+  values: Record<string, unknown>
+): Promise<void> {
+  if (command || keyArg || extra.length > 0) {
+    return fail("INVALID_INPUT", "viewer does not accept positional arguments");
+  }
+  const allowed = ["port", "no-open", "project", "readonly"];
+  const unexpected = Object.keys(values).filter((flag) => !allowed.includes(flag));
+  if (unexpected.length) {
+    return fail("INVALID_INPUT", `viewer does not accept --${unexpected[0]}`);
+  }
+
+  let port: number | undefined;
+  if (values.port !== undefined) {
+    const rawPort = String(values.port).trim();
+    if (!/^\d+$/.test(rawPort)) {
+      return fail("INVALID_INPUT", "invalid --port value; expected integer 0..65535");
+    }
+    const parsedPort = Number(rawPort);
+    if (!Number.isInteger(parsedPort) || parsedPort < 0 || parsedPort > 65535) {
+      return fail("INVALID_INPUT", "invalid --port value; expected integer 0..65535");
+    }
+    port = parsedPort;
+  }
+
+  let defaultProject: string | null = null;
+  if (values.project !== undefined) {
+    const trimmed = String(values.project).trim();
+    if (!trimmed) {
+      return fail("INVALID_INPUT", "--project must not be empty");
+    }
+    defaultProject = trimmed;
+  } else {
+    defaultProject = (await tryGetGitContext())?.project ?? null;
+  }
+
+  const config = await loadConfig();
+  const store = createStore(config.url, config.token);
+  const readonly = Boolean(values.readonly);
+
+  const [{ startViewerServer }, { openBrowser }] = await Promise.all([
+    import("./viewer/server"),
+    import("./viewer/open-browser"),
+  ]);
+
+  const handle = await startViewerServer({
+    store,
+    storeUrl: config.url,
+    version: getVersion(),
+    port,
+    defaultProject,
+    readonly,
+  });
+
+  const suffix = readonly ? " (read-only)" : "";
+  process.stdout.write(`ctxbin viewer listening on ${handle.url}${suffix}\n`);
+  process.stderr.write("Press Ctrl+C to stop.\n");
+
+  if (!values["no-open"]) {
+    openBrowser(handle.url);
+  }
+
+  await new Promise<void>((resolve) => {
+    let closing = false;
+    const shutdown = () => {
+      if (closing) return;
+      closing = true;
+      process.off("SIGINT", shutdown);
+      process.off("SIGTERM", shutdown);
+      const closingPromise = handle.close().catch(() => {});
+      handle.server.closeAllConnections?.();
+      closingPromise.finally(() => resolve());
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+  });
 }
 
 main().catch((err) => {

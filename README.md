@@ -53,6 +53,7 @@ See the [sync command guide](https://superlucky84.github.io/ctxbin/#/commands/sy
 - Select individual remote skills/agents with repeatable `--skill` / `--agent` flags
 - Original-value skill/agent backup and remote recovery (`backup` / `restore`)
 - Optional branch tracking extension (`agents install --ext branch` and `branch set/done/load/list/delete`)
+- Local web viewer (`viewer`) to browse and manage `branch`, `ctx`, `skill`, and `agent` entries from `127.0.0.1`
 
 ## Companion Project: ctxloc
 - `ctxbin` is the remote-storage-oriented CLI.
@@ -119,6 +120,28 @@ npx ctxbin ctx load my-project/main --raw
 
 `--raw` is intended for sync/migration tooling. It prints a warning by default.
 For automation, suppress this warning with `CTXBIN_SUPPRESS_RAW_WARN=1`.
+
+### Local web viewer (`viewer`)
+Launch a lightweight local web dashboard to browse and manage stored `branch` and `ctx` entries, and inspect `skill` (`markdown`, `skillref`, `skillpack`) and `agent` entries:
+
+```bash
+npx ctxbin viewer
+npx ctxbin viewer --port 4317 --no-open
+npx ctxbin viewer --project my-project
+npx ctxbin viewer --readonly
+```
+
+| Option | Purpose |
+| --- | --- |
+| `--port <port>` | Bind to a specific local port (`0..65535`). Defaults to `4317` with automatic fallback to a free port when omitted |
+| `--no-open` | Print the URL without launching the system browser |
+| `--project <name>` | Initial project filter for `Branches` and `Contexts` (defaults to current git project when inside git) |
+| `--readonly` | Disable all write endpoints (`403`) and hide edit/delete controls in the UI |
+
+Security notes:
+- Binds strictly to `127.0.0.1` and keeps Upstash credentials server-side (never exposed to the browser).
+- Validates `Host`, `Origin`, and a per-session `X-Ctxbin-Token` header on all `/api/*` requests.
+- `Branches` (`active`/`done`, edit, delete with opt-in `withCtx`) and `Contexts` (create/edit/delete) support management actions; `Skills` and `Agents` are read-only.
 
 ### Install bundled ctxbin skill globally (`agents install`)
 Install the bundled core `ctxbin` skill (`ctxbin help`) into Claude Code, Codex, and Antigravity without Upstash credentials:
