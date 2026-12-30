@@ -51,7 +51,8 @@ export const App = mount((renew) => {
 
   let ctxKeys: string[] = [];
   let ctxProjects: string[] = [];
-  let targetCtxKey: string | null = null;
+  let targetCtxSeq = 0;
+  let targetCtxRequest: { key: string; seq: number } | null = null;
 
   let skillKeys: string[] = [];
   let agentKeys: string[] = [];
@@ -113,7 +114,8 @@ export const App = mount((renew) => {
   };
 
   const openCtx = (key: string) => {
-    targetCtxKey = key;
+    targetCtxSeq += 1;
+    targetCtxRequest = { key, seq: targetCtxSeq };
     activeTab = "ctx";
     renew();
   };
@@ -241,13 +243,13 @@ export const App = mount((renew) => {
           keys={ctxKeys}
           projects={ctxProjects}
           defaultProject={info.defaultProject}
-          targetKey={targetCtxKey}
+          targetRequest={targetCtxRequest}
           readonly={info.readonly}
           loadingList={loading}
           refreshVersion={refreshVersion}
           onRefresh={refreshAll}
           onClearTargetKey={() => {
-            targetCtxKey = null;
+            targetCtxRequest = null;
           }}
           onNotify={notify}
           onError={reportError}

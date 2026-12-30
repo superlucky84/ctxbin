@@ -49,23 +49,26 @@ export const AgentsView = mount<AgentsViewProps>((renew, initialProps) => {
     };
   });
 
-  updateCallback(() => {
-    return () => {
-      if (latestProps.refreshVersion !== lastRefreshVersion) {
-        lastRefreshVersion = latestProps.refreshVersion;
-        if (selectedKey) {
-          if (!latestProps.keys.includes(selectedKey)) {
-            selectedKey = null;
-            loadedItem = null;
-            loadingItem = false;
-            renew();
-          } else {
-            void loadKey(selectedKey, true);
+  updateCallback(
+    () => {
+      return () => {
+        if (latestProps.refreshVersion !== lastRefreshVersion) {
+          lastRefreshVersion = latestProps.refreshVersion;
+          if (selectedKey) {
+            if (!latestProps.keys.includes(selectedKey)) {
+              selectedKey = null;
+              loadedItem = null;
+              loadingItem = false;
+              renew();
+            } else {
+              void loadKey(selectedKey, true);
+            }
           }
         }
-      }
-    };
-  });
+      };
+    },
+    () => [latestProps.refreshVersion]
+  );
 
   return (props) => {
     latestProps = props;

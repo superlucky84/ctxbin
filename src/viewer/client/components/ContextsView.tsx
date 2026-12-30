@@ -9,7 +9,7 @@ export interface ContextsViewProps {
   keys: string[];
   projects: string[];
   defaultProject: string | null;
-  targetKey: string | null;
+  targetRequest: { key: string; seq: number } | null;
   readonly: boolean;
   loadingList: boolean;
   refreshVersion: number;
@@ -21,13 +21,14 @@ export interface ContextsViewProps {
 
 export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
   let latestProps = initialProps;
-  let projectFilter = initialProps.targetKey ? "" : initialProps.defaultProject ?? "";
-  let initializedProject = Boolean(initialProps.targetKey || initialProps.defaultProject);
+  let projectFilter = initialProps.targetRequest ? "" : initialProps.defaultProject ?? "";
+  let initializedProject = Boolean(initialProps.targetRequest || initialProps.defaultProject);
   let search = "";
   let selectedKey: string | null = null;
   let loadedItem: ViewerTextItemResponse | null = null;
   let loadingItem = false;
   let fetchSeq = 0;
+  let lastHandledTargetSeq = 0;
   let lastRefreshVersion = initialProps.refreshVersion;
 
   let mode: "view" | "edit" | "create" = "view";
@@ -63,8 +64,9 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
 
   const syncFromProps = () => {
     const props = latestProps;
-    if (props.targetKey) {
-      const target = props.targetKey;
+    if (props.targetRequest && props.targetRequest.seq !== lastHandledTargetSeq) {
+      lastHandledTargetSeq = props.targetRequest.seq;
+      const target = props.targetRequest.key;
       projectFilter = "";
       search = "";
       initializedProject = true;
@@ -95,15 +97,18 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
     };
   });
 
-  updateCallback(() => {
-    return () => {
-      syncFromProps();
-    };
-  });
+  updateCallback(
+    () => {
+      return () => {
+        syncFromProps();
+      };
+    },
+    () => [latestProps.targetRequest?.seq ?? 0, latestProps.refreshVersion]
+  );
 
   return (props) => {
     latestProps = props;
-    if (!initializedProject && !props.targetKey && props.defaultProject) {
+    if (!initializedProject && !props.targetRequest && props.defaultProject) {
       projectFilter = props.defaultProject;
       initializedProject = true;
     }
