@@ -39,6 +39,7 @@ const menuData: MenuSection[] = [
       { text: { en: 'sync Command', ko: 'sync 명령어' }, link: '/commands/sync' },
       { text: { en: 'agents install', ko: 'agents install' }, link: '/commands/agents-install' },
       { text: { en: 'branch (Optional)', ko: 'branch (선택)' }, link: '/commands/branch' },
+      { text: { en: 'viewer (Web UI)', ko: 'viewer (웹 UI)' }, link: '/commands/viewer' },
       { text: { en: 'Backup / Restore', ko: '백업 / 복구' }, link: '/commands/backup-restore' },
     ],
   },

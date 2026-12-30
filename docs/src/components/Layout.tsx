@@ -21,6 +21,7 @@ import { SkillCommandsKo } from '@/pages/SkillCommands_ko';
 import { SyncCommands, SyncCommandsKo } from '@/pages/SyncCommands';
 import { AgentsInstall, AgentsInstallKo } from '@/pages/AgentsInstall';
 import { BranchCommands, BranchCommandsKo } from '@/pages/BranchCommands';
+import { ViewerCommand, ViewerCommandKo } from '@/pages/ViewerCommand';
 import { BackupRestore, BackupRestoreKo } from '@/pages/BackupRestore';
 import { Skillpack } from '@/pages/Skillpack';
 import { SkillpackKo } from '@/pages/Skillpack_ko';
@@ -66,6 +67,8 @@ const routes: Record<string, PageComponent> = {
   '/ko/commands/agents-install': AgentsInstallKo,
   '/commands/branch': BranchCommands,
   '/ko/commands/branch': BranchCommandsKo,
+  '/commands/viewer': ViewerCommand,
+  '/ko/commands/viewer': ViewerCommandKo,
   '/commands/backup-restore': BackupRestore,
   '/ko/commands/backup-restore': BackupRestoreKo,
   '/advanced/skillpack': Skillpack,

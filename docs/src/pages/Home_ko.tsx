@@ -186,7 +186,7 @@ npx ctxbin sync --target all`} />
         </p>
       </div>
       <p>같은 이름 미관리 항목의 교체에는 --force가 필요합니다. 미리보기에서 replace-unmanaged로 표시하며, 관리 항목의 내용·권한이 같으면 unchanged로 표시해 다시 쓰지 않습니다.</p>
-      <p>원본 스킬·에이전트 데이터를 로컬 복구 파일에 보관하려면 <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">백업·복구 안내</span>를, 작업 브랜치 상태·설명을 선택적으로 추적하려면 <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch 명령어</span>를 참고하세요.</p>
+      <p>원본 스킬·에이전트 데이터를 로컬 복구 파일에 보관하려면 <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">백업·복구 안내</span>를, 작업 브랜치 상태·설명을 선택적으로 추적하려면 <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch 명령어</span>를, 브라우저에서 한눈에 조회·관리하려면 <span onClick={() => navigateTo('/commands/viewer')} class="text-indigo-600 hover:underline cursor-pointer">viewer (웹 UI)</span>를 참고하세요.</p>
     </div>
   );
 });

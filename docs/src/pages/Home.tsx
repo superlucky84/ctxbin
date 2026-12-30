@@ -186,7 +186,7 @@ npx ctxbin sync --target all`} />
         </p>
       </div>
       <p>Replacing an unmanaged matching local item requires --force. Preview labels it replace-unmanaged; identical managed entries are unchanged without rewrites.</p>
-      <p>Keep original stored skill/agent data in a local recovery file with <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">backup / restore</span>, or track active and completed working branches optionally with <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch commands</span>.</p>
+      <p>Keep original stored skill/agent data in a local recovery file with <span onClick={() => navigateTo('/commands/backup-restore')} class="text-indigo-600 hover:underline cursor-pointer">backup / restore</span>, track active and completed working branches optionally with <span onClick={() => navigateTo('/commands/branch')} class="text-indigo-600 hover:underline cursor-pointer">branch commands</span>, or browse and manage everything locally in your browser with <span onClick={() => navigateTo('/commands/viewer')} class="text-indigo-600 hover:underline cursor-pointer">ctxbin viewer</span>.</p>
     </div>
   );
 });
