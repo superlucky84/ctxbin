@@ -15,7 +15,16 @@ import { resolveSaveInput } from "./input";
 import { injectMetadata, stripMetadata, extractMetadata, formatMetadataBlock } from "./metadata";
 import { resolveSyncSelection, syncResources, syncSourceId, SyncOptions, SYNC_TARGET_ERROR } from "./sync";
 import { isSyncTarget } from "./install-format";
-import { backupResources, readResourceBackup, resolveBackupFile, restoreResources } from "./backup";
+import {
+  ALL_BACKUP_RESOURCES,
+  backupResources,
+  readResourceBackup,
+  resolveBackupFile,
+  resolveBackupResources,
+  resolveRestoreOnly,
+  restoreResources,
+  selectRestoreResources,
+} from "./backup";
 import {
   setBranch,
   markBranchDone,
@@ -88,6 +97,8 @@ async function main(): Promise<void> {
         port: { type: "string" },
         "no-open": { type: "boolean" },
         readonly: { type: "boolean" },
+        include: { type: "string", multiple: true },
+        only: { type: "string", multiple: true },
       },
       allowPositionals: true,
     }));
@@ -108,6 +119,7 @@ async function main(): Promise<void> {
   const branchOnlyFlags = ["desc", "status", "all", "project", "json", "with-ctx"];
   const agentsOnlyFlags = ["local", "ext", "no-instructions"];
   const viewerOnlyFlags = ["port", "no-open", "readonly"];
+  const backupOnlyFlags = ["include", "only"];
 
   if (resource === "viewer") {
     await handleViewerCli(command, keyArg, extra, values);
@@ -126,19 +138,48 @@ async function main(): Promise<void> {
 
   if (resource === "backup" || resource === "restore") {
     if (command || keyArg || extra.length) return fail("INVALID_INPUT", `${resource} does not accept positional arguments`);
-    const allowed = resource === "backup" ? ["file", "force"] : ["file", "force", "dry-run"];
+    const allowed = resource === "backup" ? ["file", "force", "all", "include"] : ["file", "force", "dry-run", "only"];
     const unexpected = Object.keys(values).filter(flag => !allowed.includes(flag));
     if (unexpected.length) return fail("INVALID_INPUT", `${resource} does not accept --${unexpected[0]}`);
     const file = resolveBackupFile(values.file as string);
+    if (resource === "backup") {
+      resolveBackupResources({
+        all: Boolean(values.all),
+        include: values.include as string[] | undefined,
+      });
+    } else {
+      resolveRestoreOnly(values.only as string[] | undefined);
+    }
     const backup = resource === "restore" ? await readResourceBackup(file) : undefined;
+    if (resource === "restore") {
+      selectRestoreResources(backup!, values.only as string[] | undefined);
+    }
     const config = await loadConfig();
     const store = createStore(config.url, config.token);
     if (resource === "backup") {
-      const result = await backupResources(store, { file, sourceId: syncSourceId(config.url), force: Boolean(values.force) });
-      process.stdout.write(`backup\t${JSON.stringify(result.path)}\t${result.skills}\t${result.agents}\n`);
+      const result = await backupResources(store, {
+        file,
+        sourceId: syncSourceId(config.url),
+        force: Boolean(values.force),
+        all: Boolean(values.all),
+        include: values.include as string[] | undefined,
+      });
+      if (result.version === 1) {
+        process.stdout.write(`backup\t${JSON.stringify(result.path)}\t${result.skills}\t${result.agents}\n`);
+      } else {
+        const countCols = ALL_BACKUP_RESOURCES
+          .filter((r) => result.counts[r] !== undefined)
+          .map((r) => `${r}=${result.counts[r]}`)
+          .join("\t");
+        process.stdout.write(`backup\t${JSON.stringify(result.path)}\t${countCols}\n`);
+      }
       emitOk("backup", "saved", result.path);
     } else {
-      const actions = await restoreResources(store, backup!, { dryRun: Boolean(values["dry-run"]), force: Boolean(values.force) });
+      const actions = await restoreResources(store, backup!, {
+        dryRun: Boolean(values["dry-run"]),
+        force: Boolean(values.force),
+        only: values.only as string[] | undefined,
+      });
       for (const action of actions) {
         process.stdout.write(`${values["dry-run"] ? "dry-run\t" : ""}${action.action}\t${action.resource}\t${JSON.stringify(action.name)}\n`);
       }
@@ -182,6 +223,9 @@ async function main(): Promise<void> {
   }
   if (branchOnlyFlags.some(flag => values[flag] !== undefined)) {
     const bad = branchOnlyFlags.find(flag => values[flag] !== undefined)!;
+    if (bad === "all") {
+      return fail("INVALID_INPUT", "--all is only valid for branch list and backup");
+    }
     return fail("INVALID_INPUT", `--${bad} is only valid for branch commands`);
   }
   if (agentsOnlyFlags.some(flag => values[flag] !== undefined)) {
@@ -191,6 +235,10 @@ async function main(): Promise<void> {
   if (viewerOnlyFlags.some(flag => values[flag] !== undefined)) {
     const bad = viewerOnlyFlags.find(flag => values[flag] !== undefined)!;
     return fail("INVALID_INPUT", `--${bad} is only valid for viewer`);
+  }
+  if (backupOnlyFlags.some(flag => values[flag] !== undefined)) {
+    const bad = backupOnlyFlags.find(flag => values[flag] !== undefined)!;
+    return fail("INVALID_INPUT", `--${bad} is only valid for ${bad === "include" ? "backup" : "restore"}`);
   }
 
   if (resource === "init") {

@@ -220,7 +220,7 @@ test("backup cleanup failure reports a warning without changing successful publi
 test("backup schema, duplicate fields, and checksum are validated before store reads", async t => {
   const { backup } = await capture(t, memoryStore([["workflow", "Original"]]));
   const target = memoryStore();
-  const variants = [null, {}, { ...backup, version: 2 }, { ...backup, createdAt: "invalid" },
+  const variants = [null, {}, { ...backup, version: 3 }, { ...backup, createdAt: "invalid" },
     { ...backup, sourceId: "invalid" }, { ...backup, resources: { skill: [] } },
     { ...backup, resources: { ...backup.resources, ctx: [] } },
     { ...backup, resources: { ...backup.resources, skill: [{ field: "workflow", value: 1 }] } },
@@ -443,4 +443,325 @@ test("CLI backup and restore recover original remote data after loss without nat
   assert.match(loaded.stdout, /^---\nname: reviewer\ndescription:/);
   assert.equal(loaded.stdout.includes("ctxbin-meta@1"), false);
   assert.deepEqual(await fs.readdir(opts.dir), ["backups"]);
+});
+
+function fullMemoryStore({ skill = [], agent = [], branch = [], ctx = [] } = {}) {
+  const data = {
+    skill: new Map(skill),
+    agent: new Map(agent),
+    branch: new Map(branch),
+    ctx: new Map(ctx),
+  };
+  const calls = [];
+  return {
+    data,
+    calls,
+    async list(resource) {
+      calls.push(["list", resource]);
+      return [...data[resource]].map(([field, value]) => ({ field, value }));
+    },
+    async get(resource, field) {
+      calls.push(["get", resource, field]);
+      return data[resource].get(field) ?? null;
+    },
+    async set(resource, field, value) {
+      calls.push(["set", resource, field]);
+      data[resource].set(field, value);
+    },
+    async delete(resource, field) {
+      calls.push(["delete", resource, field]);
+      data[resource].delete(field);
+    },
+  };
+}
+
+test("v2 backup (--all and --include) captures branch/ctx and restore --only touches selected hashes only", async t => {
+  const branchJson = JSON.stringify({
+    version: 1,
+    status: "active",
+    desc: "Viewer backup support",
+    createdAt: "2026-12-30T00:00:00.000Z",
+    updatedAt: "2026-12-30T01:00:00.000Z",
+    by: "antigravity",
+  });
+  const ctxRaw = 'ctxbin-meta@1\n{"savedAt":"2026-12-30T01:00:00.000Z","by":"claude"}\n---\n# summary\nKeep exact body\n';
+  const store = fullMemoryStore({
+    skill: [["s1", "# Skill 1"]],
+    agent: [["a1", "# Agent 1"]],
+    branch: [["ctxbin/feat/backup", branchJson]],
+    ctx: [["ctxbin/feat/backup", ctxRaw]],
+  });
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-backup-v2-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  // --all writes v2 with all 4 resources
+  const fullFile = path.join(dir, "full.json");
+  const fullRes = await backupResources(store, { file: fullFile, sourceId, all: true });
+  assert.equal(fullRes.version, 2);
+  assert.deepEqual(fullRes.counts, { skill: 1, agent: 1, branch: 1, ctx: 1 });
+  const parsedFull = await readResourceBackup(fullFile);
+  assert.equal(parsedFull.version, 2);
+  assert.deepEqual(Object.keys(parsedFull.resources), ["skill", "agent", "branch", "ctx"]);
+
+  // --include branch --include ctx writes v2 with ONLY branch & ctx and never reads skill/agent
+  store.calls.length = 0;
+  const workFile = path.join(dir, "work.json");
+  const workRes = await backupResources(store, {
+    file: workFile,
+    sourceId,
+    include: ["ctx", "branch", "ctx"], // duplicates deduplicated and canonically ordered
+  });
+  assert.equal(workRes.version, 2);
+  assert.deepEqual(workRes.counts, { branch: 1, ctx: 1 });
+  assert.deepEqual(
+    store.calls.map(([cmd, hash]) => [cmd, hash]),
+    [["list", "branch"], ["list", "ctx"]]
+  );
+  const parsedWork = await readResourceBackup(workFile);
+  assert.deepEqual(Object.keys(parsedWork.resources), ["branch", "ctx"]);
+
+  // Restore --only branch from full.json touches ONLY branch hash
+  const target = fullMemoryStore({
+    skill: [["keep-skill", "Untouched"]],
+    ctx: [["ctxbin/feat/backup", "Newer local ctx"]],
+  });
+  const actions = await restoreResources(target, parsedFull, { only: ["branch"] });
+  assert.deepEqual(actions, [{ action: "create", resource: "branch", name: "ctxbin/feat/backup" }]);
+  assert.equal(target.data.branch.get("ctxbin/feat/backup"), branchJson);
+  assert.equal(target.data.ctx.get("ctxbin/feat/backup"), "Newer local ctx");
+  assert.equal(target.data.skill.has("s1"), false);
+  assert.ok(target.calls.every(([, hash]) => hash === "branch"));
+
+  // Requesting a resource absent from partial v2 fails before remote access
+  target.calls.length = 0;
+  await assert.rejects(
+    () => restoreResources(target, parsedWork, { only: ["skill"] }),
+    err => err instanceof CtxbinError && err.code === "INVALID_INPUT" && err.message.includes("does not contain resource: skill")
+  );
+  assert.deepEqual(target.calls, []);
+});
+
+test("hardening: v2 schema validation, v1/v2 force guards, BOM, and branch/ctx rollback", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-backup-v2-hardening-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+
+  const store = fullMemoryStore({
+    skill: [["s1", "Skill"]],
+    agent: [["a1", "Agent"]],
+    branch: [["proj/b1", '{"version":1,"status":"active","desc":"d","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}']],
+    ctx: [["proj/b1", "ctx body"]],
+  });
+
+  // Invalid v2 schemas, checksum mismatch, duplicate branch/ctx fields, and prototype resource keys rejected
+  const validWorkFile = path.join(dir, "valid-work.json");
+  await backupResources(store, { file: validWorkFile, sourceId, include: ["branch", "ctx"] });
+  const validWork = await readResourceBackup(validWorkFile);
+
+  for (const bad of [
+    JSON.stringify({ format: "ctxbin-backup", version: 2, createdAt: "2026-12-30T00:00:00Z", sourceId, resources: {}, checksum: "0".repeat(64) }),
+    JSON.stringify({ format: "ctxbin-backup", version: 2, createdAt: "2026-12-30T00:00:00Z", sourceId, resources: { unknown: [] }, checksum: "0".repeat(64) }),
+    JSON.stringify({ format: "ctxbin-backup", version: 2, createdAt: "2026-12-30T00:00:00Z", sourceId, resources: { constructor: [] }, checksum: "0".repeat(64) }),
+    `{"format":"ctxbin-backup","version":2,"createdAt":"2026-12-30T00:00:00Z","sourceId":${JSON.stringify(sourceId)},"resources":{"__proto__":[],"skill":[]},"checksum":"${"0".repeat(64)}"}`,
+    JSON.stringify({ format: "ctxbin-backup", version: 1, createdAt: "2026-12-30T00:00:00Z", sourceId, resources: { skill: [], agent: [], branch: [] }, checksum: "0".repeat(64) }),
+    JSON.stringify({ ...validWork, resources: { ...validWork.resources, branch: [{ field: "proj/b1", value: "tampered" }] } }),
+    JSON.stringify({ ...validWork, resources: { ...validWork.resources, branch: [validWork.resources.branch[0], validWork.resources.branch[0]] } }),
+    JSON.stringify({ ...validWork, resources: { ...validWork.resources, ctx: [validWork.resources.ctx[0], validWork.resources.ctx[0]] } }),
+  ]) {
+    assert.throws(() => parseResourceBackup(bad), err => err.code === "INVALID_INPUT");
+  }
+
+  // Reversed JSON key order ({ ctx, branch }) still validates canonically against v2 checksum
+  const reversedJson = JSON.stringify({
+    format: validWork.format,
+    version: validWork.version,
+    createdAt: validWork.createdAt,
+    sourceId: validWork.sourceId,
+    resources: { ctx: validWork.resources.ctx, branch: validWork.resources.branch },
+    checksum: validWork.checksum,
+  });
+  assert.deepEqual(Object.keys(parseResourceBackup(reversedJson).resources), ["branch", "ctx"]);
+
+  // v1 -> v2 upgrade with --force --all allowed when skill/agent remain non-empty
+  const file = path.join(dir, "upgrade.json");
+  await backupResources(store, { file, sourceId });
+  assert.equal((await readResourceBackup(file)).version, 1);
+  await backupResources(store, { file, sourceId, force: true, all: true });
+  assert.equal((await readResourceBackup(file)).version, 2);
+
+  // UTF-8 BOM accepted on v2
+  const rawV2 = await fs.readFile(file, "utf8");
+  assert.equal(parseResourceBackup("\uFEFF" + rawV2).version, 2);
+
+  // Dropping/omitting or emptying a populated resource (branch/ctx) on --force is refused
+  await assert.rejects(
+    () => backupResources(store, { file, sourceId, force: true }), // default v1 omits branch & ctx
+    err => err.code === "INVALID_INPUT" && err.message.includes("nonempty branch")
+  );
+  const emptyBranchStore = fullMemoryStore({
+    skill: [["s1", "Skill"]],
+    agent: [["a1", "Agent"]],
+    ctx: [["proj/b1", "ctx body"]],
+  });
+  await assert.rejects(
+    () => backupResources(emptyBranchStore, { file, sourceId, force: true, all: true }),
+    err => err.code === "INVALID_INPUT" && err.message.includes("nonempty branch")
+  );
+
+  // restore --only conflict requires --force and replaces only selected resource while keeping unselected conflict intact
+  const parsed = await readResourceBackup(file);
+  const conflictTarget = fullMemoryStore({
+    branch: [["proj/b1", "conflicting-branch"]],
+    ctx: [["proj/b1", "conflicting-ctx"]],
+  });
+  await assert.rejects(
+    () => restoreResources(conflictTarget, parsed, { only: ["branch"] }),
+    err => err instanceof CtxbinError && err.code === "INVALID_INPUT" && err.message.includes("use --force")
+  );
+  assert.equal(conflictTarget.data.branch.get("proj/b1"), "conflicting-branch");
+  await restoreResources(conflictTarget, parsed, { only: ["branch"], force: true });
+  assert.equal(conflictTarget.data.branch.get("proj/b1"), store.data.branch.get("proj/b1"));
+  assert.equal(conflictTarget.data.ctx.get("proj/b1"), "conflicting-ctx");
+
+  // Rollback works across branch and ctx when second write fails
+  const flakyTarget = fullMemoryStore();
+  const origSet = flakyTarget.set.bind(flakyTarget);
+  flakyTarget.set = async (resource, field, value) => {
+    if (resource === "ctx") throw new CtxbinError("NETWORK", "simulated ctx write failure");
+    return origSet(resource, field, value);
+  };
+  await assert.rejects(
+    () => restoreResources(flakyTarget, parsed, { only: ["branch", "ctx"] }),
+    err => err instanceof CtxbinError && err.code === "NETWORK"
+  );
+  // Branch write must have been rolled back
+  assert.equal(flakyTarget.data.branch.size, 0);
+});
+
+test("CLI v2 backup/restore end-to-end, flag isolation, and bundled help/skill discovery", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ctxbin-backup-v2-cli-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const badEnv = { ...process.env, CTXBIN_STORE_URL: "invalid", CTXBIN_STORE_TOKEN: "test" };
+
+  // Flag validation & isolation before file/config access
+  for (const args of [
+    ["backup", "--file", path.join(dir, "x.json"), "--all", "--include", "branch"],
+    ["backup", "--file", path.join(dir, "x.json"), "--include", "invalid"],
+    ["backup", "--file", path.join(dir, "x.json"), "--only", "branch"],
+    ["restore", "--file", path.join(dir, "nonexistent.json"), "--only", "bogus"],
+    ["restore", "--file", path.join(dir, "x.json"), "--include", "branch"],
+    ["restore", "--file", path.join(dir, "x.json"), "--all"],
+    ["ctx", "list", "--include", "branch"],
+    ["ctx", "list", "--only", "ctx"],
+    ["ctx", "list", "--all"],
+    ["agent", "list", "--include", "agent"],
+    ["skill", "list", "--only", "skill"],
+    ["sync", "--target", "claude", "--include", "skill"],
+    ["agents", "install", "--only", "skill"],
+    ["viewer", "--include", "branch"],
+    ["branch", "list", "--only", "branch"],
+    ["help", "--include", "branch"],
+    ["init", "--only", "ctx"],
+  ]) {
+    const res = await runCli(args, badEnv);
+    assert.equal(res.status, 1, `expected failure for ${args.join(" ")}`);
+    assert.match(res.stderr, /CTXBIN_ERR INVALID_INPUT/);
+    assert.doesNotMatch(res.stderr, /CTXBIN_ERR NETWORK/);
+    assert.doesNotMatch(res.stderr, /ENOENT/);
+  }
+
+  // Full end-to-end CLI backup --all + --include + restore --only against mock Upstash (including skillpack & skillref)
+  const packDir = path.join(dir, "pack-src");
+  await fs.mkdir(packDir);
+  await fs.writeFile(path.join(packDir, "SKILL.md"), "# Packed Skill\n");
+  const packVal = await createSkillpackFromDir(packDir);
+  const refVal = createSkillrefValue("https://github.com/superlucky84/ctxbin", "skills/ctxbin");
+  const branchJson = JSON.stringify({
+    version: 1,
+    status: "done",
+    desc: "Shipped backup v2",
+    createdAt: "2026-12-30T00:00:00.000Z",
+    updatedAt: "2026-12-30T02:00:00.000Z",
+    doneAt: "2026-12-30T02:00:00.000Z",
+    by: "antigravity",
+  });
+  const ctxRaw = 'ctxbin-meta@1\n{"savedAt":"2026-12-30T02:00:00.000Z","by":"antigravity"}\n---\n# summary\nAll backed up\n';
+  const store = fullMemoryStore({
+    skill: [["s-pack", packVal], ["s-ref", refVal]],
+    agent: [["a1", "# A1"]],
+    branch: [["ctxbin/feat/backup", branchJson]],
+    ctx: [["ctxbin/feat/backup", ctxRaw]],
+  });
+
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", async () => {
+      const [command, hash, field, value] = JSON.parse(Buffer.concat(chunks));
+      let result;
+      if (command === "HGETALL") result = (await store.list(hash)).flatMap((e) => [e.field, e.value]);
+      else if (command === "HGET") result = await store.get(hash, field);
+      else if (command === "HSET") { await store.set(hash, field, value); result = 1; }
+      else if (command === "HDEL") { await store.delete(hash, field); result = 1; }
+      else assert.fail(`unexpected command ${command}`);
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ result }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections?.(); }));
+
+  const env = {
+    ...process.env,
+    CTXBIN_STORE_URL: `http://127.0.0.1:${server.address().port}`,
+    CTXBIN_STORE_TOKEN: "tok",
+    CTXBIN_QUIET: "0",
+  };
+
+  const fullFile = path.join(dir, "full.json");
+  const saveAll = await runCli(["backup", "--all", "--file", fullFile], env);
+  assert.equal(saveAll.status, 0, saveAll.stderr);
+  assert.match(saveAll.stdout, /^backup\t.*\tskill=2\tagent=1\tbranch=1\tctx=1\n$/);
+
+  const workFile = path.join(dir, "work.json");
+  const saveWork = await runCli(["backup", "--include", "branch", "--include", "ctx", "--file", workFile], env);
+  assert.equal(saveWork.status, 0, saveWork.stderr);
+  assert.match(saveWork.stdout, /^backup\t.*\tbranch=1\tctx=1\n$/);
+
+  // CLI restore --only <missing resource> fails BEFORE config/network access
+  const missingOnly = await runCli(["restore", "--file", workFile, "--only", "skill"], badEnv);
+  assert.equal(missingOnly.status, 1);
+  assert.match(missingOnly.stderr, /CTXBIN_ERR INVALID_INPUT: backup file does not contain resource: skill/);
+  assert.doesNotMatch(missingOnly.stderr, /CTXBIN_ERR NETWORK/);
+
+  // Wipe remote store and selectively restore only branch
+  for (const h of ["skill", "agent", "branch", "ctx"]) store.data[h].clear();
+
+  const dry = await runCli(["restore", "--file", fullFile, "--only", "branch", "--dry-run"], env);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.equal(dry.stdout, 'dry-run\tcreate\tbranch\t"ctxbin/feat/backup"\n');
+  assert.equal(store.data.branch.size, 0);
+
+  const restoreBranch = await runCli(["restore", "--file", fullFile, "--only", "branch"], env);
+  assert.equal(restoreBranch.status, 0, restoreBranch.stderr);
+  assert.equal(store.data.branch.get("ctxbin/feat/backup"), branchJson);
+  assert.equal(store.data.ctx.size, 0);
+  assert.equal(store.data.skill.size, 0);
+
+  // Restore remaining resources from fullFile (including exact skillpack & skillref)
+  const restoreRest = await runCli(["restore", "--file", fullFile], env);
+  assert.equal(restoreRest.status, 0, restoreRest.stderr);
+  assert.equal(store.data.ctx.get("ctxbin/feat/backup"), ctxRaw);
+  assert.equal(store.data.skill.get("s-pack"), packVal);
+  assert.equal(store.data.skill.get("s-ref"), refVal);
+  assert.equal(store.data.agent.get("a1"), "# A1");
+
+  // Bundled help and ctxbin-branch skill document --all / --include / --only
+  const helpRes = await runCli(["help"], badEnv);
+  assert.equal(helpRes.status, 0);
+  assert.match(helpRes.stdout, /backup --all/);
+  assert.match(helpRes.stdout, /--include branch --include ctx/);
+  assert.match(helpRes.stdout, /restore .*--only/);
+  const branchSkill = await fs.readFile(path.join(__dirname, "..", "dist", "skills", "ctxbin-branch", "SKILL.md"), "utf8");
+  assert.match(branchSkill, /backup --include branch --include ctx/);
 });

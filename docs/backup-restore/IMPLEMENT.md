@@ -95,3 +95,66 @@ Environment: macOS, Node `v22.23.3`, pnpm `10.13.1`, npm `10.9.9`.
 - `npm pack`: expected 11 files. An isolated npx installation of that final tarball
   passed version/help and installed-library BOM/backup protection/prune checks.
 - No remote data, native installation, npm publication, merge, or deployment was changed.
+
+## Phase 5 — Optional `branch` & `ctx` backup/restore (v2 schema + `--all` / `--include` / `--only`): done
+
+Refs: B9, B10, BD8, BD9
+
+- Entry: Feature branch `feat/backup-branch-ctx` created from `main` (`ca5939c`, `ctxbin@1.11.0`), `REQUIREMENTS.md` and `DESIGN.md` updated.
+- [x] Extend `src/backup.ts` to support `BackupResource = "skill" | "agent" | "branch" | "ctx"`, v1 + v2 parsing/serialization, `resolveBackupResources`, `guardBackupReplacement` for omitted/emptied resources, and `opts.only` filtering on `restoreResources`.
+- [x] Wire `--all`, repeatable `--include <resource>`, and repeatable `--only <resource>` in `src/cli.ts` with strict flag isolation across all non-backup/restore commands; export new helpers/types in `src/index.ts`.
+- [x] Update `skills/ctxbin/SKILL.md`, `skills/ctxbin-branch/SKILL.md`, `README.md`, and `docs/src/pages/BackupRestore.tsx` (EN/KO) so agents and users discover `--all`, `--include`, and `--only` cleanly.
+- Baseline: All existing `tests/backup.test.js` pass unmodified (future unsupported version check updated from `2` to `3`); `pnpm typecheck` and `pnpm test` pass.
+- Exit: Default `backup` stays v1 (`skill` + `agent`), while `--all` / `--include` / `--only` support `branch` and `ctx` with full backward compatibility.
+
+Files:
+- `docs/backup-restore/REQUIREMENTS.md` (modified)
+- `docs/backup-restore/DESIGN.md` (modified)
+- `docs/backup-restore/MANUAL_TEST_CHECKLIST.md` (modified)
+- `docs/backup-restore/IMPLEMENT.md` (modified)
+- `src/backup.ts` (modified)
+- `src/cli.ts` (modified)
+- `src/index.ts` (modified)
+- `skills/ctxbin/SKILL.md` (modified)
+- `skills/ctxbin-branch/SKILL.md` (modified)
+- `README.md` (modified)
+- `docs/src/pages/BackupRestore.tsx` (modified)
+
+## Phase 6 — Test Hardening (v2 backup/restore): done
+
+Refs: B9, BD8, BD9
+
+- Entry: Phase 5 complete.
+- [x] Test v2 schema validation: empty `resources: {}`, unknown resource keys, checksum mismatch, duplicate fields in `branch`/`ctx`, BOM acceptance, and v1 strict rejection of `branch`/`ctx` keys.
+- [x] Test `--force` replacement guards across v1 -> v2 upgrade (allowed when non-empty resources preserved) vs dropping/emptying a populated resource (refused even with `--force`).
+- [x] Test `--only` validation before config/store access, refusing resources missing from backup, and leaving unselected remote hashes unread and untouched; test rollback across `branch` and `ctx` keys.
+- [x] Test CLI flag isolation (`--include` / `--only` rejected on `ctx`, `branch`, `sync`, `viewer`, `agents`, `help`, `init`; `--all` + `--include` rejected on `backup`).
+- Baseline: `pnpm typecheck` and `pnpm test` pass with 0 failures.
+- Exit: All validation, rollback, and backward-compatibility edge cases are covered.
+
+Files:
+- `tests/backup.test.js` (modified)
+- `docs/backup-restore/IMPLEMENT.md` (modified)
+
+## Phase 7 — Integration Test & Docs Verification (v2 backup/restore): done
+
+Refs: B9, B10, BD8, BD9
+
+- Entry: Phase 6 complete.
+- [x] Add end-to-end CLI test against mock Upstash HTTP store capturing `--all` (`skill`, `agent`, `branch`, `ctx`) and `--include branch --include ctx`, wiping remote hashes, previewing with `--dry-run`, restoring selectively with `--only branch`, then restoring full state and verifying exact raw preservation (`ctxbin-meta@1`, branch JSON, skillpack, skillref).
+- [x] Verify `node dist/cli.js help`, `dist/skills/ctxbin/SKILL.md`, `dist/skills/ctxbin-branch/SKILL.md`, and `pnpm --dir docs exec tsc --noEmit && pnpm --dir docs build --emptyOutDir`.
+- Baseline: `pnpm typecheck`, `pnpm test`, and docs build all pass.
+- Exit: Ready for review and release.
+
+Files:
+- `tests/backup.test.js` (modified)
+- `docs/backup-restore/IMPLEMENT.md` (modified)
+
+## Validation record — 2026-12-30 (Phases 5–7)
+
+Environment: macOS, Node, pnpm.
+
+- `pnpm typecheck`: passed (0 errors across root & viewer tsconfigs).
+- `pnpm test`: 144 cases, 142 passed, 0 failed, 2 existing environment skips.
+  - `tests/backup.test.js`: 22 cases (all 19 existing v1 tests preserved + 3 new v2 unit/hardening/CLI E2E suites covering `--all`, `--include`, `--only`, v1->v2 `--force` upgrade & populated-resource protection, BOM, `branch`/`ctx` rollback, flag isolation, and bundled `help` / `ctxbin-branch` skill discovery).
+- `pnpm --dir docs exec tsc --noEmit && pnpm --dir docs build --emptyOutDir`: passed (0 errors).
