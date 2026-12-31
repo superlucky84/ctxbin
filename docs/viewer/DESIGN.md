@@ -185,8 +185,8 @@ When inspecting a `skillpack` item in `GET /api/skills/item`:
 - [x] **DC-10 (Bidirectional `Contexts` ↔ `Branches` join on client)**: Join `ctx` keys with the already-loaded `branches` list in the UI to show `active` / `done` / `unlinked` status, link filters, `Open branch →`, and inline `+ Track branch` creation.
   - Rationale: Zero extra Redis requests; works seamlessly for non-git keys (which simply appear unlinked without errors).
   - Validated by: `tests/viewer-api.test.js`, headless browser smoke check, `M-11`.
-- [x] **DC-11 (Git-agnostic resume prompt)**: `Copy resume` copies `Run \`npx ctxbin ctx load <key>\` and continue from # next.` when a `ctx` exists (or a `ctxbin branch load <key>` prompt for branches without `ctx`), quoting keys only when shell-special characters appear.
-  - Rationale: Works uniformly across git and non-git keys without forcing `git checkout`.
+- [x] **DC-11 (Git-agnostic, locale-aware resume prompt)**: `Copy resume` auto-detects the browser's primary language (`ko*` -> Korean prompt, otherwise English — no extra UI toggle) and copies a `npx ctxbin ctx load <key>` prompt when a `ctx` exists (or a `ctxbin branch load <key>` prompt for branches without `ctx`), quoting keys only when shell-special characters appear.
+  - Rationale: Works uniformly across git and non-git keys without forcing `git checkout`, and ensures Korean users receive Korean responses on the first turn without adding UI clutter.
   - Validated by: Unit tests + `M-12`.
 - [x] **DC-12 (Progressive-enhancement manual `Check git`)**: Run `git ls-remote --heads origin` strictly on manual user click, strictly scoped to the current local git repo's `gitCheckProject`, with `GIT_TERMINAL_PROMPT=0`; hide the control outside git repos and never mark branches from other projects as `gone?`.
   - Rationale: Works across GitHub, GitLab, and corporate remotes with zero false positives across multi-environment stores and zero impact on non-git usage.

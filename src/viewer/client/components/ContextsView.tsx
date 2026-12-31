@@ -1,6 +1,6 @@
 import { mount, mountCallback, updateCallback } from "lithent";
 import type { ViewerBranchItem, ViewerTextItemResponse } from "../../shared";
-import { buildResumePrompt } from "../../resume";
+import { buildResumePrompt, detectResumeLang } from "../../resume";
 import { deleteCtxItem, fetchCtxItem, saveBranchApi, saveCtxItem } from "../api";
 import { copyText, extractProject } from "../format";
 import { ConfirmModal } from "./ConfirmModal";
@@ -466,6 +466,7 @@ export const ContextsView = mount<ContextsViewProps>((renew, initialProps) => {
                       const prompt = buildResumePrompt({
                         key: loadedItem!.key,
                         hasCtx: true,
+                        lang: detectResumeLang(),
                       });
                       const ok = await copyText(prompt);
                       props.onNotify(ok ? "Copied resume prompt" : "Copy failed");

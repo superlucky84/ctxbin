@@ -9,6 +9,7 @@ const {
   SKILLPACK_HEADER,
   SKILLREF_HEADER,
   buildResumePrompt,
+  detectResumeLang,
   createSkillpackFromDir,
   createSkillrefValue,
   injectMetadata,
@@ -580,5 +581,31 @@ test("parseLsRemoteHeads, sanitizeGitError, and buildResumePrompt handle edge ca
       branch: "feat/no-desc",
     }),
     "Continue work on branch feat/no-desc. Run `npx ctxbin branch load ctxbin/feat/no-desc` for branch details."
+  );
+
+  // Browser locale auto-detection for resume prompt (ko* -> ko, others -> en)
+  assert.equal(detectResumeLang("ko"), "ko");
+  assert.equal(detectResumeLang("ko-KR"), "ko");
+  assert.equal(detectResumeLang("KO_KR"), "ko");
+  assert.equal(detectResumeLang(["ko-KR", "en-US"]), "ko");
+  assert.equal(detectResumeLang(["en-US", "ko-KR"]), "en");
+  assert.equal(detectResumeLang("en-US"), "en");
+  assert.equal(detectResumeLang("ja-JP"), "en");
+  assert.equal(detectResumeLang(""), "en");
+  assert.equal(detectResumeLang(null), "en");
+
+  assert.equal(
+    buildResumePrompt({ key: "ctxbin/feat/viewer", hasCtx: true, lang: "ko" }),
+    "`npx ctxbin ctx load ctxbin/feat/viewer` 실행해서 컨텍스트 불러오고 # next부터 이어서 작업해줘."
+  );
+  assert.equal(
+    buildResumePrompt({
+      key: "ctxbin/feat/no-ctx",
+      hasCtx: false,
+      branch: "feat/no-ctx",
+      desc: "한국어 요약",
+      lang: "ko",
+    }),
+    "feat/no-ctx (한국어 요약) 브랜치 작업 이어서 진행해줘. (`npx ctxbin branch load ctxbin/feat/no-ctx`로 브랜치 상세 확인)"
   );
 });

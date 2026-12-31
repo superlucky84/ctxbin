@@ -4,7 +4,7 @@ import type {
   ViewerBranchStatus,
   ViewerGitStatusResponse,
 } from "../../shared";
-import { buildResumePrompt } from "../../resume";
+import { buildResumePrompt, detectResumeLang } from "../../resume";
 import { deleteBranchApi, fetchGitStatus, markBranchDoneApi, saveBranchApi } from "../api";
 import { copyText, formatDateTime, formatShortDate } from "../format";
 import { ConfirmModal } from "./ConfirmModal";
@@ -540,6 +540,7 @@ export const BranchesView = mount<BranchesViewProps>((renew, initialProps) => {
                         hasCtx: selectedItem.hasCtx,
                         branch: selectedItem.branch,
                         desc: selectedItem.record.desc,
+                        lang: detectResumeLang(),
                       });
                       const ok = await copyText(prompt);
                       props.onNotify(ok ? "Copied resume prompt" : "Copy failed");

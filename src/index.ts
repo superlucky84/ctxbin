@@ -80,8 +80,8 @@ export { startViewerServer, DEFAULT_VIEWER_PORT } from "./viewer/server";
 export type { ViewerServerOptions, ViewerServerHandle } from "./viewer/server";
 export { extractStoreHost, MAX_VIEWER_BODY_BYTES } from "./viewer/api";
 export { parseLsRemoteHeads, listOriginBranches, sanitizeGitError, GIT_CHECK_TIMEOUT_MS } from "./viewer/git-check";
-export { buildResumePrompt, shellQuoteArg } from "./viewer/resume";
-export type { ResumePromptOptions } from "./viewer/resume";
+export { buildResumePrompt, detectResumeLang, shellQuoteArg } from "./viewer/resume";
+export type { ResumeLang, ResumePromptOptions } from "./viewer/resume";
 export { parseMarkdown, parseInline, isSafeHttpUrl } from "./viewer/markdown-parser";
 export type { BlockNode, InlineNode } from "./viewer/markdown-parser";
 export type {
