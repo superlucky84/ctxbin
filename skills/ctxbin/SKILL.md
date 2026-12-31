@@ -2,7 +2,7 @@
 
 ## Sandbox/Network Policy (Important)
 All `ctx`, `agent`, and `skill` `save`, `load`, `list`, and `delete` commands require outbound HTTPS to the remote Upstash store.
-`sync`, `backup`, and `restore` also require remote-store access, including previews.
+`branch` (`set`, `done`, `load`, `list`, `delete`), `sync`, `backup`, and `restore` also require remote-store access, including previews.
 Sync downloads selected skillrefs from GitHub; backup/restore preserve their stored references.
 Do not run those commands first in a restricted sandbox, network-disabled runner, or any environment that is likely to block outbound HTTPS.
 `help` and `agents install` are local-only; the remote store is not involved.
@@ -51,6 +51,7 @@ or install this bundled `ctxbin` skill locally via `agents install`.
 | Command | Purpose |
 | --- | --- |
 | `ctx save/load/list/delete` | Store and retrieve branch context |
+| `branch set/done/load/list/delete` | Track working branches (`active`/`done`) in the `branch` hash (on explicit request; automatic tracking requires `--ext branch`) |
 | `agent save/load/list/delete` | Manage remote agent Markdown |
 | `skill save/load/list/delete` | Manage remote Markdown, directory bundles, and GitHub references |
 | `agents install [--ext branch]` | Install bundled `ctxbin` skill locally (add `--ext branch` for optional branch tracking skill) |
@@ -450,6 +451,31 @@ Potential problems, warnings, or things to watch out for.
 - Omit sections that don't apply (e.g., no `# risks` if none)
 - Keep each section concise but informative
 - `# decisions` is most valuable for handoffs; capture the why
+
+## Branch Tracking Reference (`branch`)
+`ctxbin branch` tracks working branch status (`active` / `done`) and one-line summaries in a dedicated Upstash Redis hash `branch` (`{project}/{branch}`), separate from `ctx` handoffs.
+
+```bash
+# Register or update branch summary (key inferred from pushed remote branch or passed explicitly)
+npx ctxbin branch set --desc "Fix scroll event listener memory leak" --by claude
+npx ctxbin branch set my-project/feat/scroll --desc "Fix scroll listener leak" --by antigravity
+
+# Mark branch completed (never deletes git branches, branch records, or ctx)
+npx ctxbin branch done --desc "Scroll listener cleanup merged and verified" --by claude
+
+# Inspect or list tracked branches
+npx ctxbin branch load
+npx ctxbin branch list
+npx ctxbin branch list --status done
+npx ctxbin branch list --all --json
+
+# Explicitly delete a tracked branch record after user review (optional --with-ctx)
+npx ctxbin branch delete my-project/feat/scroll
+npx ctxbin branch delete my-project/feat/scroll --with-ctx
+```
+
+- Without the optional `ctxbin-branch` extension (`agents install --ext branch`), run `branch` commands only when the user explicitly requests them — do not auto-run `branch set` on `git push` or auto-delete git branches/`ctx`.
+- For automatic first-push registration and workflow rules, install the `ctxbin-branch` extension via `npx ctxbin agents install --ext branch`.
 
 ## Install bundled ctxbin skill locally (`agents install`)
 Install this bundled `ctxbin` skill directly into Claude Code, Codex, or Antigravity without Upstash credentials or network access:

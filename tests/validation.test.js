@@ -206,3 +206,19 @@ test("help command prioritizes network-enabled execution guidance", async () => 
   assert.doesNotMatch(stdout, /## Installed-Package Shortcut/);
   assert.doesNotMatch(stdout, /### If any command returns NETWORK/);
 });
+
+test("help command documents branch CLI usage without auto-tracking rules", async () => {
+  const { execFileSync } = require("node:child_process");
+  const stdout = execFileSync(
+    "node",
+    [path.join(__dirname, "..", "dist", "cli.js"), "help"],
+    { encoding: "utf8" }
+  );
+
+  assert.match(stdout, /branch set\/done\/load\/list\/delete/);
+  assert.match(stdout, /npx ctxbin branch set --desc/);
+  assert.match(stdout, /npx ctxbin branch done --desc/);
+  assert.match(stdout, /npx ctxbin branch list/);
+  assert.doesNotMatch(stdout, /### Agent rules for branch tracking/);
+});
+
